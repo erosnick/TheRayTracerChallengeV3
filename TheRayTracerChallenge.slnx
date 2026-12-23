@@ -1,0 +1,14 @@
+<Solution>
+  <Configurations>
+    <BuildType Name="Debug" />
+    <BuildType Name="Release" />
+    <BuildType Name="RunTest" />
+    <Platform Name="x64" />
+    <Platform Name="x86" />
+  </Configurations>
+  <Project Path="Chapter1.TuplesPointsVectors/Chapter1.TuplesPointsVectors.vcxproj" Id="57177cc8-7789-4cf9-a276-dd6fd1ab352b" />
+  <Project Path="Chapter2.Canvas/Chapter2.Canvas.vcxproj" Id="f914752d-673e-42f5-b3cf-d4bfb903b194" />
+  <Project Path="Chapter3.Matrices/Chapter3.Matrices.vcxproj" Id="6eb3bc72-8bb9-4abd-8f6b-5c56436c6178" />
+  <Project Path="Chapter4.Transformations/Chapter4.Transformations.vcxproj" Id="7e817f47-ae3b-42a5-bb8c-dafe392cb0df" />
+  <Project Path="Chapter5.RaySphereIntersections/Chapter5.RaySphereIntersections.vcxproj" Id="90b3241e-d3f7-4f9d-94ae-3122a4c6fd3a" />
+</Solution>

@@ -38,6 +38,17 @@
 *.out
 *.app
 
+*.tlog
+*.ipdb
+*.iobj
+*.recipe
+*.cpp.obj.dt.d.json
+*.cpp.obj.dt.module.json
+*.cpp.obj.dt.module.json.command
+*.h.obj.dt.d.json
+*.h.obj.dt.module.json
+*.h.obj.dt.module.json.command
+
 # Build directories
 [Bb]uild/
 [Bb]uild-*/
