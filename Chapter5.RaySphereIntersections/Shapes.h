@@ -67,6 +67,7 @@ public:
     const Material& material() const { return material_; }
     void setMaterial(const Material& material) { material_ = material; }
 
+    virtual Intersections intersect(const Ray& ray) const;
     Tuple normalAt(const Tuple& worldPoint) const;
 
 protected:
@@ -83,8 +84,7 @@ private:
 class Sphere final : public Shape
 {
 public:
-    Intersections intersect(const Ray& ray) const &;
-    Intersections intersect(const Ray&) const && = delete;
+    Intersections intersect(const Ray& ray) const override;
 
 private:
     Tuple localNormalAt(const Tuple& localPoint) const override;
@@ -94,6 +94,9 @@ Sphere glassSphere();
 
 class Plane final : public Shape
 {
+public:
+    Intersections intersect(const Ray& ray) const override;
+
 private:
     Tuple localNormalAt(const Tuple& localPoint) const override;
 };

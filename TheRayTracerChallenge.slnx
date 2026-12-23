@@ -12,4 +12,6 @@
   <Project Path="Chapter4.Transformations/Chapter4.Transformations.vcxproj" Id="7e817f47-ae3b-42a5-bb8c-dafe392cb0df" />
   <Project Path="Chapter5.RaySphereIntersections/Chapter5.RaySphereIntersections.vcxproj" Id="90b3241e-d3f7-4f9d-94ae-3122a4c6fd3a" />
   <Project Path="Chapter6.LightAndShading/Chapter6.LightAndShading.vcxproj" Id="336d6602-7e81-4ea2-94a7-874fa1430380" />
+  <Project Path="Chapter7.MakingAScene/Chapter7.MakingAScene.vcxproj" Id="bfba0262-9e4e-41e3-bc3f-21833880fe0e" />
+  <Project Path="Chapter8.Camera/Chapter8.Camera.vcxproj" Id="0d5d6821-6d66-4ae4-8f3d-8b0b9b0e6a18" />
 </Solution>

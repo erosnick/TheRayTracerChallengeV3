@@ -213,20 +213,14 @@
   <ItemGroup>
     <ClCompile Include="..\Chapter2.Canvas\Canvas.cpp" />
     <ClCompile Include="..\Chapter5.RaySphereIntersections\Intersection.cpp" />
-    <ClCompile Include="Lighting.cpp">
-      <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='RunTest|Win32'">true</ExcludedFromBuild>
-      <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='RunTest|x64'">true</ExcludedFromBuild>
-    </ClCompile>
+    <ClCompile Include="Lighting.cpp" />
     <ClCompile Include="LightingTests.cpp">
       <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">true</ExcludedFromBuild>
       <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">true</ExcludedFromBuild>
       <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">true</ExcludedFromBuild>
       <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='Release|x64'">true</ExcludedFromBuild>
     </ClCompile>
-    <ClCompile Include="..\Chapter5.RaySphereIntersections\Shapes.cpp">
-      <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='RunTest|Win32'">true</ExcludedFromBuild>
-      <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='RunTest|x64'">true</ExcludedFromBuild>
-    </ClCompile>
+    <ClCompile Include="..\Chapter5.RaySphereIntersections\Shapes.cpp" />
     <ClCompile Include="$(Catch2Dir)\extras\catch_amalgamated.cpp">
       <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">true</ExcludedFromBuild>
       <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">true</ExcludedFromBuild>

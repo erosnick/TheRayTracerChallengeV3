@@ -32,7 +32,12 @@ Ray Shape::localRay(const Ray& ray) const
     return ray.transformed(inverse_);
 }
 
-Intersections Sphere::intersect(const Ray& ray) const &
+Intersections Shape::intersect(const Ray&) const
+{
+    return {};
+}
+
+Intersections Sphere::intersect(const Ray& ray) const
 {
     const Ray local = localRay(ray);
     const Tuple offset = local.origin() - sphereCenter;
@@ -76,6 +81,18 @@ Sphere glassSphere()
 Tuple Plane::localNormalAt(const Tuple&) const
 {
     return vector(0, 1, 0);
+}
+
+Intersections Plane::intersect(const Ray& ray) const
+{
+    const Ray local = localRay(ray);
+
+    if (std::abs(local.direction().y()) < detail::epsilon)
+    {
+        return {};
+    }
+
+    return {{-local.origin().y() / local.direction().y(), *this}};
 }
 
 Tuple Triangle::localNormalAt(const Tuple&) const
