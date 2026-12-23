@@ -41,6 +41,7 @@
 *.tlog
 *.ipdb
 *.iobj
+*.idb
 *.recipe
 *.cpp.obj.dt.d.json
 *.cpp.obj.dt.module.json
@@ -48,6 +49,7 @@
 *.h.obj.dt.d.json
 *.h.obj.dt.module.json
 *.h.obj.dt.module.json.command
+*.vcxproj.FileListAbsolute.txt
 
 # Build directories
 [Bb]uild/
