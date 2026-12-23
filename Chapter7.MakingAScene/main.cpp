@@ -3,6 +3,8 @@
 #include "../Chapter4.Transformations/Transformations.h"
 #include "../Chapter5.RaySphereIntersections/Shapes.h"
 #include "../Chapter6.LightAndShading/Lighting.h"
+#include "Camera.h"
+#include "World.h"
 
 #include <filesystem>
 #include <iostream>
@@ -10,64 +12,102 @@
 
 namespace
 {
-	constexpr std::size_t canvasPixels = 400;
-	constexpr double wallSize = 7.0;
-	constexpr double wallZ = 10.0;
-	constexpr raytracer::Tuple rayOrigin = raytracer::point(0, 0, -5);
-	constexpr raytracer::Color red(1, 0, 0);
-
 	constexpr double quarterTurn = std::numbers::pi / 2.0;
 }
 
-int main()
+using namespace raytracer;
+
+void render(const Camera& camera, const World& world)
 {
-	using namespace raytracer;
+	Canvas canvas(camera.horizontalSize(), camera.verticalSize());
 
-	Canvas canvas(canvasPixels, canvasPixels);
-	Sphere sphere;
-	const double pixelSize = wallSize / static_cast<double>(canvasPixels);
-	const double half = wallSize / 2.0;
-
-	auto material = Material();
-	material.setColor(Color(1.0, 0.2, 1.0));
-
-	sphere.setMaterial(material);
-
-	sphere.setTransform(scaling(1.0, 0.5, 1.0));
-
-	auto lightPosition = point(-10.0, 10.0, -10.0);
-	auto lightColor = Color(1.0, 1.0, 1.0);
-	auto light = pointLight(lightPosition, lightColor);
-
-	// Cast one ray through the center of every canvas pixel.
-	for (std::size_t y = 0; y < canvasPixels; ++y)
+    for (std::size_t y = 0; y < camera.verticalSize(); ++y)
 	{
-		const double worldY = half - pixelSize * static_cast<double>(y);
-
-		for (std::size_t x = 0; x < canvasPixels; ++x)
+        for (std::size_t x = 0; x < camera.horizontalSize(); ++x)
 		{
-			const double worldX = -half + pixelSize * static_cast<double>(x);
-			const Tuple position = point(worldX, worldY, wallZ);
-			const Tuple direction = normalize(position - rayOrigin);
-			const Ray ray(rayOrigin, direction);
-			const Intersections intersections = sphere.intersect(ray);
-			const auto intersection = hit(intersections);
+            const Ray ray = camera.rayForPixel(x, y);
+            const Color color = world.colorAt(ray);
 
-			if (intersection)
-			{
-				auto point = ray.position(intersection->t());
-				auto normal = sphere.normalAt(point);
-				auto eye = -ray.direction();
-
-				auto color = lighting(intersection->object().material(), light, point, eye, normal);
-
-				canvas.writePixel(x, y, color);
-			}
+			canvas.writePixel(x, y, color);
 		}
 	}
 
 	const std::filesystem::path outputPath = "sphere.ppm";
 	canvas.writePpm(outputPath);
 	std::cout << "Wrote " << outputPath << '\n';
+}
+
+int main()
+{
+	Camera camera(800, 400, std::numbers::pi / 3.0);
+    camera.setTransform(viewTransform(point(0, 1.5, -5), point(0, 1, 0), vector(0, 1, 0)));
+
+	Sphere floor;
+
+	auto floorMaterial = Material();
+	floorMaterial.setColor(Color(1.0, 0.9, 0.9));
+	floorMaterial.setSpecular(0);
+
+	floor.setMaterial(floorMaterial);
+	floor.setTransform(scaling(10.0, 0.1, 10.0));
+
+	auto leftWall = Sphere();
+
+	leftWall.setTransform(translation(0, 0, 5) * rotationY(-std::numbers::pi / 4) * rotationX(std::numbers::pi / 2) * scaling(10, 0.01, 10));
+
+	auto leftWallMaterial = Material();
+	leftWallMaterial = floorMaterial;
+
+	auto rightWall = Sphere();
+	rightWall.setTransform(translation(0, 0, 5) * rotationY(std::numbers::pi / 4) * rotationX(std::numbers::pi / 2) * scaling(10, 0.01, 10));
+
+	auto rightWallMaterial = floorMaterial;
+
+	auto middleSphere = Sphere();
+
+	middleSphere.setTransform(translation(-0.5, 1, 0.5));
+
+	auto middleSphereMaterial = Material();
+	middleSphereMaterial.setColor(Color(0.1, 1, 0.5));
+	middleSphereMaterial.setDiffuse(0.7);
+	middleSphereMaterial.setSpecular(0.3);
+
+	middleSphere.setMaterial(middleSphereMaterial);
+
+	auto leftSphere = Sphere();
+
+	leftSphere.setTransform(translation(-1.5, 0.33, -0.75) * scaling(0.33, 0.33, 0.33));
+
+	auto leftSphereMaterial = Material();
+	leftSphereMaterial.setColor(Color(1, 0.8, 0.1));
+	leftSphereMaterial.setDiffuse(0.7);
+	leftSphereMaterial.setSpecular(0.3);
+
+	leftSphere.setMaterial(leftSphereMaterial);
+
+	auto rightSphere = Sphere();
+
+	rightSphere.setTransform(translation(1.5, 0.5, -0.5) * scaling(0.5, 0.5, 0.5));
+
+	auto rightSphereMaterial = Material();
+	rightSphereMaterial.setColor(Color(0.5, 1.0, 0.1));
+	rightSphereMaterial.setDiffuse(0.7);
+	rightSphereMaterial.setSpecular(0.3);
+
+	rightSphere.setMaterial(rightSphereMaterial);
+
+
+	World world;
+
+    world.setLight(pointLight(point(-10, 10, -10), Color(1, 1, 1)));
+	world.addObject(floor);
+	world.addObject(leftWall);
+	world.addObject(rightWall);
+	world.addObject(leftSphere);
+	world.addObject(middleSphere);
+	world.addObject(rightSphere);
+
+	render(camera, world);
+
 	return 0;
 }
