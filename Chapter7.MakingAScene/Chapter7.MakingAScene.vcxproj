@@ -206,9 +206,19 @@
   </ItemDefinitionGroup>
   <ItemGroup>
     <ClCompile Include="..\Chapter2.Canvas\Canvas.cpp" />
-    <ClCompile Include="main.cpp" />
+    <ClCompile Include="main.cpp">
+      <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='RunTest|Win32'">true</ExcludedFromBuild>
+      <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='RunTest|x64'">true</ExcludedFromBuild>
+    </ClCompile>
     <ClCompile Include="World.cpp" />
+    <ClCompile Include="Camera.cpp" />
     <ClCompile Include="WorldTests.cpp">
+      <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">true</ExcludedFromBuild>
+      <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">true</ExcludedFromBuild>
+      <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">true</ExcludedFromBuild>
+      <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='Release|x64'">true</ExcludedFromBuild>
+    </ClCompile>
+    <ClCompile Include="CameraTests.cpp">
       <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">true</ExcludedFromBuild>
       <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">true</ExcludedFromBuild>
       <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">true</ExcludedFromBuild>
@@ -227,6 +237,7 @@
   <ItemGroup>
     <ClInclude Include="..\Chapter2.Canvas\Canvas.h" />
     <ClInclude Include="World.h" />
+    <ClInclude Include="Camera.h" />
     <ClInclude Include="..\Chapter5.RaySphereIntersections\Intersection.h" />
     <ClInclude Include="..\Chapter5.RaySphereIntersections\Ray.h" />
     <ClInclude Include="..\Chapter5.RaySphereIntersections\Shapes.h" />

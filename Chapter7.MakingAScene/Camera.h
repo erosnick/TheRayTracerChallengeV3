@@ -1,7 +1,7 @@
 #pragma once
 
 #include "../Chapter2.Canvas/Canvas.h"
-#include "../Chapter7.MakingAScene/World.h"
+#include "World.h"
 
 #include <cstddef>
 
