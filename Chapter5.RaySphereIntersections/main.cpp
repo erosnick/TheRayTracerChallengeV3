@@ -1,8 +1,11 @@
 #include "Shapes.h"
 #include "../Chapter2.Canvas/Canvas.h"
+#include "../Chapter3.Matrices/Matrix.h"
+#include "../Chapter4.Transformations/Transformations.h"
 
 #include <filesystem>
 #include <iostream>
+#include <numbers>
 
 namespace
 {
@@ -11,6 +14,8 @@ constexpr double wallSize = 7.0;
 constexpr double wallZ = 10.0;
 constexpr raytracer::Tuple rayOrigin = raytracer::point(0, 0, -5);
 constexpr raytracer::Color red(1, 0, 0);
+
+constexpr double quarterTurn = std::numbers::pi / 2.0;
 }
 
 int main()
@@ -21,6 +26,15 @@ int main()
     Sphere sphere;
     const double pixelSize = wallSize / static_cast<double>(canvasPixels);
     const double half = wallSize / 2.0;
+
+    // Scaling
+    sphere.setTransform(scaling(1.0, 0.5, 1.0));
+
+	sphere.setTransform(scaling(0.5, 1.0, 1.0));
+
+    sphere.setTransform(rotationZ(quarterTurn) * scaling(0.5, 1.0, 1.0));
+
+	sphere.setTransform(shearing(1.0, 0, 0, 0, 0, 0) * scaling(0.5, 1.0, 1.0));
 
     // Cast one ray through the center of every canvas pixel.
     for (std::size_t y = 0; y < canvasPixels; ++y)

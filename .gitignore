@@ -43,13 +43,24 @@
 *.iobj
 *.idb
 *.recipe
+*.ipch
+*.vsidx
 *.cpp.obj.dt.d.json
 *.cpp.obj.dt.module.json
 *.cpp.obj.dt.module.json.command
 *.h.obj.dt.d.json
 *.h.obj.dt.module.json
 *.h.obj.dt.module.json.command
+*.obj.dt.d.json
+*.obj.dt.module.json
+*.obj.dt.module.json.command
 *.vcxproj.FileListAbsolute.txt
+*.VC.db
+*.VC.db-shm
+*.VC.db-wal
+*.opendb
+DocumentLayout.json
+DocumentLayout.backup.json
 
 # Build directories
 [Bb]uild/
