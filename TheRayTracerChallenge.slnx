@@ -11,4 +11,5 @@
   <Project Path="Chapter3.Matrices/Chapter3.Matrices.vcxproj" Id="6eb3bc72-8bb9-4abd-8f6b-5c56436c6178" />
   <Project Path="Chapter4.Transformations/Chapter4.Transformations.vcxproj" Id="7e817f47-ae3b-42a5-bb8c-dafe392cb0df" />
   <Project Path="Chapter5.RaySphereIntersections/Chapter5.RaySphereIntersections.vcxproj" Id="90b3241e-d3f7-4f9d-94ae-3122a4c6fd3a" />
+  <Project Path="Chapter6.LightAndShading/Chapter6.LightAndShading.vcxproj" Id="336d6602-7e81-4ea2-94a7-874fa1430380" />
 </Solution>
