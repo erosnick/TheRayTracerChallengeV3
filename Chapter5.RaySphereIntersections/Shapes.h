@@ -4,11 +4,15 @@
 #include "Ray.h"
 
 #include <functional>
+#include <memory>
 #include <optional>
 #include <utility>
+#include <vector>
 
 namespace raytracer
 {
+class Group;
+
 class Material
 {
 public:
@@ -58,6 +62,8 @@ private:
 
 class Shape
 {
+    friend class Group;
+
 public:
     virtual ~Shape() = default;
 
@@ -69,36 +75,37 @@ public:
 
     virtual Intersections intersect(const Ray& ray) const;
     Tuple normalAt(const Tuple& worldPoint) const;
+    const Shape* parent() const { return parent_; }
+    Tuple worldToObject(const Tuple& worldPoint) const;
+    Tuple normalToWorld(const Tuple& objectNormal) const;
 
 protected:
     Ray localRay(const Ray& ray) const;
+    virtual Intersections localIntersect(const Ray& ray) const;
+    virtual Tuple localNormalAt(const Tuple& localPoint) const = 0;
+    void setParent(Shape* parent) { parent_ = parent; }
 
 private:
-    virtual Tuple localNormalAt(const Tuple& localPoint) const = 0;
-
     Matrix<4> transform_ = Matrix<4>::identity();
     Matrix<4> inverse_ = Matrix<4>::identity();
     Material material_;
+    Shape* parent_ = nullptr;
 };
 
 class Sphere final : public Shape
 {
-public:
-    Intersections intersect(const Ray& ray) const override;
-
 private:
     Tuple localNormalAt(const Tuple& localPoint) const override;
+    Intersections localIntersect(const Ray& ray) const override;
 };
 
 Sphere glassSphere();
 
 class Plane final : public Shape
 {
-public:
-    Intersections intersect(const Ray& ray) const override;
-
 private:
     Tuple localNormalAt(const Tuple& localPoint) const override;
+    Intersections localIntersect(const Ray& ray) const override;
 };
 
 class Triangle final : public Shape
@@ -115,5 +122,30 @@ private:
     Tuple a_;
     Tuple b_;
     Tuple c_;
+};
+
+class TestShape final : public Shape
+{
+public:
+    const std::optional<Ray>& savedRay() const { return savedRay_; }
+
+private:
+    Tuple localNormalAt(const Tuple& localPoint) const override;
+    Intersections localIntersect(const Ray& ray) const override;
+
+    mutable std::optional<Ray> savedRay_;
+};
+
+class Group final : public Shape
+{
+public:
+    void addChild(Shape& child);
+    const std::vector<Shape*>& children() const { return children_; }
+
+private:
+    Tuple localNormalAt(const Tuple&) const override;
+    Intersections localIntersect(const Ray& ray) const override;
+
+    std::vector<Shape*> children_;
 };
 }

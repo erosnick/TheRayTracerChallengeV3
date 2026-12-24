@@ -1,5 +1,6 @@
 #include "Shapes.h"
 
+#include <algorithm>
 #include <cmath>
 
 namespace raytracer
@@ -20,11 +21,7 @@ void Shape::setTransform(const Matrix<4>& transform)
 
 Tuple Shape::normalAt(const Tuple& worldPoint) const
 {
-    const Tuple localNormal = localNormalAt(inverse_ * worldPoint);
-    const Tuple worldNormal = inverse_.transposed() * localNormal;
-
-    // Normals use the inverse transpose and stay direction vectors.
-    return normalize(vector(worldNormal.x(), worldNormal.y(), worldNormal.z()));
+    return normalToWorld(localNormalAt(worldToObject(worldPoint)));
 }
 
 Ray Shape::localRay(const Ray& ray) const
@@ -32,14 +29,32 @@ Ray Shape::localRay(const Ray& ray) const
     return ray.transformed(inverse_);
 }
 
-Intersections Shape::intersect(const Ray&) const
+Intersections Shape::intersect(const Ray& ray) const
+{
+    return localIntersect(localRay(ray));
+}
+
+Intersections Shape::localIntersect(const Ray&) const
 {
     return {};
 }
 
-Intersections Sphere::intersect(const Ray& ray) const
+Tuple Shape::worldToObject(const Tuple& worldPoint) const
 {
-    const Ray local = localRay(ray);
+    const Tuple parentPoint = parent_ ? parent_->worldToObject(worldPoint) : worldPoint;
+    return inverse_ * parentPoint;
+}
+
+Tuple Shape::normalToWorld(const Tuple& objectNormal) const
+{
+    const Tuple worldNormal = inverse_.transposed() * objectNormal;
+    const Tuple direction = vector(worldNormal.x(), worldNormal.y(), worldNormal.z());
+
+    return parent_ ? parent_->normalToWorld(direction) : normalize(direction);
+}
+
+Intersections Sphere::localIntersect(const Ray& local) const
+{
     const Tuple offset = local.origin() - sphereCenter;
     const double a = dot(local.direction(), local.direction());
 
@@ -83,10 +98,8 @@ Tuple Plane::localNormalAt(const Tuple&) const
     return vector(0, 1, 0);
 }
 
-Intersections Plane::intersect(const Ray& ray) const
+Intersections Plane::localIntersect(const Ray& local) const
 {
-    const Ray local = localRay(ray);
-
     if (std::abs(local.direction().y()) < detail::epsilon)
     {
         return {};
@@ -98,5 +111,45 @@ Intersections Plane::intersect(const Ray& ray) const
 Tuple Triangle::localNormalAt(const Tuple&) const
 {
     return cross(c_ - a_, b_ - a_);
+}
+
+Tuple TestShape::localNormalAt(const Tuple& localPoint) const
+{
+    return vector(localPoint.x(), localPoint.y(), localPoint.z());
+}
+
+Intersections TestShape::localIntersect(const Ray& ray) const
+{
+    savedRay_ = ray;
+    return {};
+}
+
+void Group::addChild(Shape& child)
+{
+    child.setParent(this);
+    children_.push_back(&child);
+}
+
+Tuple Group::localNormalAt(const Tuple&) const
+{
+    return vector(0, 0, 0);
+}
+
+Intersections Group::localIntersect(const Ray& ray) const
+{
+    Intersections result;
+
+    for (const Shape* child : children_)
+    {
+        Intersections intersections = child->intersect(ray);
+        result.insert(result.end(), intersections.begin(), intersections.end());
+    }
+
+    std::sort(result.begin(), result.end(), [](const Intersection& a, const Intersection& b)
+    {
+        return a.t() < b.t();
+    });
+
+    return result;
 }
 }

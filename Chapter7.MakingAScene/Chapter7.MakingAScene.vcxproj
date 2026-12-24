@@ -212,6 +212,7 @@
     </ClCompile>
     <ClCompile Include="World.cpp" />
     <ClCompile Include="Camera.cpp" />
+    <ClCompile Include="SceneLoader.cpp" />
     <ClCompile Include="WorldTests.cpp">
       <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">true</ExcludedFromBuild>
       <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">true</ExcludedFromBuild>
@@ -238,6 +239,7 @@
     <ClInclude Include="..\Chapter2.Canvas\Canvas.h" />
     <ClInclude Include="World.h" />
     <ClInclude Include="Camera.h" />
+    <ClInclude Include="SceneLoader.h" />
     <ClInclude Include="..\Chapter5.RaySphereIntersections\Intersection.h" />
     <ClInclude Include="..\Chapter5.RaySphereIntersections\Ray.h" />
     <ClInclude Include="..\Chapter5.RaySphereIntersections\Shapes.h" />

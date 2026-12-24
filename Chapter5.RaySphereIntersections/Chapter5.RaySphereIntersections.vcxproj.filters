@@ -30,6 +30,9 @@
     <ClCompile Include="Shapes.cpp">
       <Filter>源文件</Filter>
     </ClCompile>
+    <ClCompile Include="ShapesFeatureTests.cpp">
+      <Filter>源文件</Filter>
+    </ClCompile>
     <ClCompile Include="SphereTests.cpp">
       <Filter>源文件</Filter>
     </ClCompile>

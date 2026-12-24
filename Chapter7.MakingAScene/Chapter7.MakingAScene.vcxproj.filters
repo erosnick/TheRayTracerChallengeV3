@@ -21,6 +21,9 @@
     <ClCompile Include="Camera.cpp">
       <Filter>源文件</Filter>
     </ClCompile>
+    <ClCompile Include="SceneLoader.cpp">
+      <Filter>源文件</Filter>
+    </ClCompile>
     <ClCompile Include="WorldTests.cpp">
       <Filter>源文件</Filter>
     </ClCompile>
@@ -51,6 +54,9 @@
       <Filter>头文件</Filter>
     </ClInclude>
     <ClInclude Include="Camera.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
+    <ClInclude Include="SceneLoader.h">
       <Filter>头文件</Filter>
     </ClInclude>
     <ClInclude Include="..\Chapter5.RaySphereIntersections\Intersection.h">

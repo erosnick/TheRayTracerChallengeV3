@@ -47,4 +47,19 @@ namespace raytracer
 
         return {origin, normalize(pixel - origin)};
     }
+
+    Canvas Camera::render(const World& world) const
+    {
+        Canvas image(horizontalSize_, verticalSize_);
+
+        for (std::size_t y = 0; y < verticalSize_; ++y)
+        {
+            for (std::size_t x = 0; x < horizontalSize_; ++x)
+            {
+                image.writePixel(x, y, world.colorAt(rayForPixel(x, y)));
+            }
+        }
+
+        return image;
+    }
 }
