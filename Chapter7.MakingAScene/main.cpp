@@ -7,12 +7,31 @@
 #include "World.h"
 
 #include <filesystem>
+#include <chrono>
+#include <iomanip>
 #include <iostream>
 #include <numbers>
+#include <string>
 
 namespace
 {
 	constexpr double quarterTurn = std::numbers::pi / 2.0;
+	constexpr std::size_t progressBarWidth = 40;
+
+	void printProgress(std::size_t completedRows, std::size_t totalRows,
+		std::chrono::steady_clock::time_point start)
+	{
+		const std::size_t percent = completedRows * 100 / totalRows;
+		const std::size_t filled = completedRows * progressBarWidth / totalRows;
+		const double elapsed = std::chrono::duration<double>(
+			std::chrono::steady_clock::now() - start).count();
+
+		std::cout << '\r' << '[' << std::string(filled, '#')
+			<< std::string(progressBarWidth - filled, ' ')
+			<< "] " << std::setw(3) << percent << "% "
+			<< std::fixed << std::setprecision(1) << elapsed << " s"
+			<< std::flush;
+	}
 }
 
 using namespace raytracer;
@@ -20,6 +39,7 @@ using namespace raytracer;
 void render(const Camera& camera, const World& world)
 {
 	Canvas canvas(camera.horizontalSize(), camera.verticalSize());
+	const auto start = std::chrono::steady_clock::now();
 
     for (std::size_t y = 0; y < camera.verticalSize(); ++y)
 	{
@@ -30,11 +50,17 @@ void render(const Camera& camera, const World& world)
 
 			canvas.writePixel(x, y, color);
 		}
+
+		printProgress(y + 1, camera.verticalSize(), start);
 	}
 
+	std::cout << '\n';
 	const std::filesystem::path outputPath = "sphere.ppm";
 	canvas.writePpm(outputPath);
-	std::cout << "Wrote " << outputPath << '\n';
+	const double elapsed = std::chrono::duration<double>(
+		std::chrono::steady_clock::now() - start).count();
+	std::cout << "Wrote " << outputPath << " in "
+		<< std::fixed << std::setprecision(2) << elapsed << " s\n";
 }
 
 int main()
