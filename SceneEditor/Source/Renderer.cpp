@@ -1,0 +1,474 @@
+#include "Renderer.h"
+
+#include <algorithm>
+#include <cstddef>
+#include <cmath>
+#include <vector>
+
+#include <glm/gtc/matrix_inverse.hpp>
+#include <glm/gtc/matrix_transform.hpp>
+
+namespace scene_editor
+{
+    namespace
+    {
+        constexpr int kSphereSegments = 48;
+        constexpr int kSphereRings = 24;
+        constexpr float kPlaneHalfExtent = 0.5f;
+        constexpr float kGridExtent = 200.0f;
+        constexpr float kParallelEpsilon = 1e-6f;
+        constexpr float kPi = 3.14159265358979323846f;
+
+        constexpr char kVertexShader[] = R"(
+#version 450 core
+layout(location = 0) in vec3 aPosition;
+layout(location = 1) in vec3 aNormal;
+uniform mat4 uModel;
+uniform mat4 uView;
+uniform mat4 uProjection;
+out vec3 vNormal;
+out vec3 vWorldPosition;
+void main()
+{
+    vec4 worldPosition = uModel * vec4(aPosition, 1.0);
+    vWorldPosition = worldPosition.xyz;
+    vNormal = mat3(transpose(inverse(uModel))) * aNormal;
+    gl_Position = uProjection * uView * worldPosition;
+}
+)";
+
+        constexpr char kFragmentShader[] = R"(
+#version 450 core
+in vec3 vNormal;
+in vec3 vWorldPosition;
+uniform vec3 uColor;
+uniform bool uSelected;
+uniform bool uGrid;
+uniform vec3 uLight;
+uniform vec3 uIntensity;
+uniform vec3 uEye;
+uniform vec4 uMaterial;
+out vec4 outColor;
+
+vec3 gridColor()
+{
+    vec2 p = vWorldPosition.xz;
+    vec2 pixel = max(fwidth(p), vec2(0.0001));
+    vec2 edge = abs(fract(p + 0.5) - 0.5) / pixel;
+    float line = 1.0 - smoothstep(0.0, 1.0, min(edge.x, edge.y));
+    vec3 grid = vec3(0.24, 0.29, 0.35) * line;
+    grid = mix(grid, vec3(0.65, 0.26, 0.24), 1.0 - smoothstep(0.0, 1.4, abs(p.y) / pixel.y));
+    grid = mix(grid, vec3(0.23, 0.43, 0.78), 1.0 - smoothstep(0.0, 1.4, abs(p.x) / pixel.x));
+    float fade = 1.0 - smoothstep(4.0, 28.0, distance(uEye, vWorldPosition));
+    return uColor + grid * fade * 0.58;
+}
+
+void main()
+{
+    if (uGrid)
+    {
+        outColor = vec4(gridColor(), 1.0);
+        return;
+    }
+
+    vec3 eye = normalize(uEye - vWorldPosition);
+    vec3 normal = normalize(vNormal);
+    normal = faceforward(normal, -eye, normal);
+    vec3 light = normalize(uLight - vWorldPosition);
+    float diffuse = max(dot(normal, light), 0.0);
+    float specular = max(dot(reflect(-light, normal), eye), 0.0);
+    vec3 color = uColor * (uMaterial.x + uMaterial.y * diffuse);
+    if (diffuse > 0.0)
+    {
+        color += vec3(uMaterial.z * pow(specular, max(uMaterial.w, 0.001)));
+    }
+
+    color = pow(clamp(color * uIntensity, 0.0, 1.0), vec3(1.0 / 2.2));
+    if (uSelected)
+    {
+        float rim = 1.0 - smoothstep(0.0, 0.32, dot(eye, normal));
+        color = mix(color, vec3(1.0, 0.69, 0.15), 0.27 + rim * 0.73);
+    }
+    outColor = vec4(color, 1.0);
+}
+)";
+
+        glm::mat4 Model(const SceneObject& object)
+        {
+            const auto size = object.PlaneSize();
+            const auto dimensions = object.Type() == ObjectType::Sphere
+                ? glm::vec3(object.Radius()) : glm::vec3(size.x, 1.0f, size.y);
+            return glm::scale(object.GetTransform().Matrix(), dimensions);
+        }
+    }
+
+    bool Renderer::Init(std::string& error)
+    {
+        if (!CreateShader(error) || !CreateMeshes())
+        {
+            Shutdown();
+            if (error.empty())
+            {
+                error = "OpenGL 初始化失败";
+            }
+            return false;
+        }
+        return true;
+    }
+
+    void Renderer::Shutdown()
+    {
+        DeleteFramebuffer();
+        DeleteMesh(sphere_);
+        DeleteMesh(plane_);
+        if (program_ != 0)
+        {
+            glDeleteProgram(program_);
+            program_ = 0;
+        }
+    }
+
+    void Renderer::Resize(int width, int height)
+    {
+        if (width <= 0 || height <= 0 || (width == width_ && height == height_))
+        {
+            return;
+        }
+
+        std::string error;
+        if (!CreateFramebuffer(width, height, error))
+        {
+            width_ = 0;
+            height_ = 0;
+        }
+    }
+
+    void Renderer::Render(const Scene& scene, const Camera& camera)
+    {
+        if (framebuffer_ == 0 || width_ <= 0 || height_ <= 0)
+        {
+            return;
+        }
+
+        glBindFramebuffer(GL_FRAMEBUFFER, framebuffer_);
+        glViewport(0, 0, width_, height_);
+        glEnable(GL_DEPTH_TEST);
+        constexpr glm::vec3 background(0.095f, 0.115f, 0.145f);
+        glClearColor(background.r, background.g, background.b, 1.0f);
+        glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+
+        const glm::mat4 view = camera.View();
+        const glm::mat4 projection = camera.Projection(static_cast<float>(width_) / static_cast<float>(height_));
+        glUseProgram(program_);
+        glUniformMatrix4fv(viewLocation_, 1, GL_FALSE, &view[0][0]);
+        glUniformMatrix4fv(projectionLocation_, 1, GL_FALSE, &projection[0][0]);
+
+        glUniform3fv(eyeLocation_, 1, &camera.Position().x);
+        glUniform3fv(lightLocation_, 1, &scene.Light().Position().x);
+        glUniform3fv(intensityLocation_, 1, &scene.Light().Intensity().x);
+
+        // The reference grid never occludes real geometry.
+        const auto grid = glm::scale(glm::mat4(1.0f), glm::vec3(kGridExtent, 1.0f, kGridExtent));
+        glUniform1i(gridLocation_, GL_TRUE);
+        glUniform3fv(colorLocation_, 1, &background.x);
+        glUniformMatrix4fv(modelLocation_, 1, GL_FALSE, &grid[0][0]);
+        glBindVertexArray(plane_.vao);
+        glDepthMask(GL_FALSE);
+        glDrawElements(GL_TRIANGLES, plane_.indexCount, GL_UNSIGNED_INT, nullptr);
+        glDepthMask(GL_TRUE);
+        glUniform1i(gridLocation_, GL_FALSE);
+
+        // Give the selected object priority only at equal depth.
+        glDepthFunc(GL_LEQUAL);
+        const auto draw = [&](const SceneObject& object)
+        {
+            const auto model = Model(object);
+            const auto& mesh = object.Type() == ObjectType::Sphere ? sphere_ : plane_;
+            const auto& material = object.Material();
+            glUniform4f(materialLocation_, material.Ambient(), material.Diffuse(), material.Specular(), material.Shininess());
+            glUniformMatrix4fv(modelLocation_, 1, GL_FALSE, &model[0][0]);
+            glUniform3fv(colorLocation_, 1, &object.Color().x);
+            glUniform1i(selectedLocation_, object.Id() == scene.SelectedId());
+            glBindVertexArray(mesh.vao);
+            glDrawElements(GL_TRIANGLES, mesh.indexCount, GL_UNSIGNED_INT, nullptr);
+        };
+
+        for (const auto& object : scene.Objects())
+        {
+            if (object.Id() != scene.SelectedId())
+            {
+                draw(object);
+            }
+        }
+        if (const auto* selected = scene.Find(scene.SelectedId()))
+        {
+            draw(*selected);
+        }
+        glDepthFunc(GL_LESS);
+
+        glBindVertexArray(0);
+        glUseProgram(0);
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    }
+
+    GLuint Renderer::Texture() const
+    {
+        return colorTexture_;
+    }
+
+    bool Renderer::Pick(const Scene& scene, const Camera& camera, const glm::vec2& mouse, const glm::vec2& origin, const glm::vec2& size, std::uint64_t& id) const
+    {
+        if (size.x <= 0.0f || size.y <= 0.0f || glm::any(glm::lessThan(mouse, origin))
+            || glm::any(glm::greaterThanEqual(mouse, origin + size)))
+        {
+            return false;
+        }
+
+        const float ndcX = ((mouse.x - origin.x) / size.x) * 2.0f - 1.0f;
+        const float ndcY = 1.0f - ((mouse.y - origin.y) / size.y) * 2.0f;
+        const auto inverseView = glm::inverse(camera.View());
+        const auto nearPoint = glm::inverse(camera.Projection(size.x / size.y)) * glm::vec4(ndcX, ndcY, -1.0f, 1.0f);
+        const glm::vec3 ray = glm::mat3(inverseView) * glm::vec3(nearPoint) / nearPoint.w;
+        const glm::vec3 rayOrigin = camera.Position() + ray;
+        const glm::vec3 rayDirection = glm::normalize(ray);
+
+        float bestDistance = glm::length(ray) * (kFarPlane / kNearPlane - 1.0f);
+        std::uint64_t bestId = 0;
+        for (const auto& object : scene.Objects())
+        {
+            const auto inverseModel = glm::inverse(Model(object));
+            const glm::vec3 originLocal = inverseModel * glm::vec4(rayOrigin, 1.0f);
+            // Leave the direction unnormalized so distances remain comparable across scales.
+            const auto direction = glm::mat3(inverseModel) * rayDirection;
+            float distance;
+            if (object.Type() == ObjectType::Sphere)
+            {
+                const float a = glm::dot(direction, direction);
+                const float b = glm::dot(originLocal, direction);
+                const float c = glm::dot(originLocal, originLocal) - 1.0f;
+                const float discriminant = b * b - a * c;
+                if (discriminant < 0.0f)
+                {
+                    continue;
+                }
+
+                const float root = std::sqrt(discriminant);
+                const float first = (-b - root) / a;
+                distance = first >= 0.0f ? first : (-b + root) / a;
+            }
+            else
+            {
+                const auto normal = glm::transpose(glm::mat3(inverseModel))[1];
+                if (std::abs(direction.y) <= kParallelEpsilon * glm::length(normal))
+                {
+                    continue;
+                }
+
+                distance = -originLocal.y / direction.y;
+                const auto hit = originLocal + direction * distance;
+                if (std::abs(hit.x) > kPlaneHalfExtent || std::abs(hit.z) > kPlaneHalfExtent)
+                {
+                    continue;
+                }
+            }
+
+            if (distance >= 0.0f && distance <= bestDistance)
+            {
+                bestDistance = distance;
+                bestId = object.Id();
+            }
+        }
+
+        if (bestId == 0)
+        {
+            return false;
+        }
+        id = bestId;
+        return true;
+    }
+
+    bool Renderer::CreateShader(std::string& error)
+    {
+        const GLuint vertexShader = glCreateShader(GL_VERTEX_SHADER);
+        const GLuint fragmentShader = glCreateShader(GL_FRAGMENT_SHADER);
+        if (!Compile(vertexShader, kVertexShader, error) || !Compile(fragmentShader, kFragmentShader, error))
+        {
+            glDeleteShader(vertexShader);
+            glDeleteShader(fragmentShader);
+            return false;
+        }
+
+        program_ = glCreateProgram();
+        glAttachShader(program_, vertexShader);
+        glAttachShader(program_, fragmentShader);
+        glLinkProgram(program_);
+        glDeleteShader(vertexShader);
+        glDeleteShader(fragmentShader);
+
+        GLint linked = GL_FALSE;
+        glGetProgramiv(program_, GL_LINK_STATUS, &linked);
+        if (linked == GL_FALSE)
+        {
+            char log[1024]{};
+            glGetProgramInfoLog(program_, sizeof(log), nullptr, log);
+            error = log;
+            return false;
+        }
+
+        modelLocation_ = glGetUniformLocation(program_, "uModel");
+        viewLocation_ = glGetUniformLocation(program_, "uView");
+        projectionLocation_ = glGetUniformLocation(program_, "uProjection");
+        colorLocation_ = glGetUniformLocation(program_, "uColor");
+        selectedLocation_ = glGetUniformLocation(program_, "uSelected");
+        lightLocation_ = glGetUniformLocation(program_, "uLight");
+        intensityLocation_ = glGetUniformLocation(program_, "uIntensity");
+        eyeLocation_ = glGetUniformLocation(program_, "uEye");
+        materialLocation_ = glGetUniformLocation(program_, "uMaterial");
+        gridLocation_ = glGetUniformLocation(program_, "uGrid");
+        return true;
+    }
+
+    bool Renderer::CreateMeshes()
+    {
+        std::vector<Vertex> sphereVertices;
+        std::vector<unsigned int> sphereIndices;
+        for (int ring = 0; ring <= kSphereRings; ++ring)
+        {
+            const float v = static_cast<float>(ring) / static_cast<float>(kSphereRings);
+            const float phi = v * kPi;
+            for (int segment = 0; segment <= kSphereSegments; ++segment)
+            {
+                const float u = static_cast<float>(segment) / static_cast<float>(kSphereSegments);
+                const float theta = u * kPi * 2.0f;
+                const glm::vec3 normal(std::sin(phi) * std::cos(theta), std::cos(phi), std::sin(phi) * std::sin(theta));
+                sphereVertices.push_back({normal, normal});
+            }
+        }
+        for (int ring = 0; ring < kSphereRings; ++ring)
+        {
+            for (int segment = 0; segment < kSphereSegments; ++segment)
+            {
+                const unsigned int row = static_cast<unsigned int>(kSphereSegments + 1);
+                const unsigned int first = static_cast<unsigned int>(ring) * row + static_cast<unsigned int>(segment);
+                const unsigned int second = first + row;
+                sphereIndices.insert(sphereIndices.end(), {first, second, first + 1, second, second + 1, first + 1});
+            }
+        }
+
+        const std::vector<Vertex> planeVertices = {
+            {{-kPlaneHalfExtent, 0.0f, -kPlaneHalfExtent}, {0.0f, 1.0f, 0.0f}},
+            {{ kPlaneHalfExtent, 0.0f, -kPlaneHalfExtent}, {0.0f, 1.0f, 0.0f}},
+            {{ kPlaneHalfExtent, 0.0f,  kPlaneHalfExtent}, {0.0f, 1.0f, 0.0f}},
+            {{-kPlaneHalfExtent, 0.0f,  kPlaneHalfExtent}, {0.0f, 1.0f, 0.0f}}
+        };
+        const std::vector<unsigned int> planeIndices = {0, 1, 2, 0, 2, 3};
+
+        const auto createMesh = [](const std::vector<Vertex>& vertices, const std::vector<unsigned int>& indices, Mesh& mesh)
+        {
+            glGenVertexArrays(1, &mesh.vao);
+            glGenBuffers(1, &mesh.vbo);
+            glGenBuffers(1, &mesh.ebo);
+            glBindVertexArray(mesh.vao);
+            glBindBuffer(GL_ARRAY_BUFFER, mesh.vbo);
+            glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(vertices.size() * sizeof(Vertex)), vertices.data(), GL_STATIC_DRAW);
+            glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, mesh.ebo);
+            glBufferData(GL_ELEMENT_ARRAY_BUFFER, static_cast<GLsizeiptr>(indices.size() * sizeof(unsigned int)), indices.data(), GL_STATIC_DRAW);
+            glEnableVertexAttribArray(0);
+            glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, sizeof(Vertex), reinterpret_cast<void*>(offsetof(Vertex, position)));
+            glEnableVertexAttribArray(1);
+            glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, sizeof(Vertex), reinterpret_cast<void*>(offsetof(Vertex, normal)));
+            glBindVertexArray(0);
+            mesh.indexCount = static_cast<GLsizei>(indices.size());
+        };
+
+        createMesh(sphereVertices, sphereIndices, sphere_);
+        createMesh(planeVertices, planeIndices, plane_);
+        return true;
+    }
+
+    bool Renderer::CreateFramebuffer(int width, int height, std::string& error)
+    {
+        DeleteFramebuffer();
+        glGenFramebuffers(1, &framebuffer_);
+        glBindFramebuffer(GL_FRAMEBUFFER, framebuffer_);
+        glGenTextures(1, &colorTexture_);
+        glBindTexture(GL_TEXTURE_2D, colorTexture_);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, colorTexture_, 0);
+
+        glGenRenderbuffers(1, &depthBuffer_);
+        glBindRenderbuffer(GL_RENDERBUFFER, depthBuffer_);
+        glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH24_STENCIL8, width, height);
+        glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_RENDERBUFFER, depthBuffer_);
+
+        const bool complete = glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        if (!complete)
+        {
+            error = "OpenGL framebuffer 创建失败";
+            DeleteFramebuffer();
+            return false;
+        }
+        width_ = width;
+        height_ = height;
+        return true;
+    }
+
+    bool Renderer::Compile(GLuint shader, const char* source, std::string& error)
+    {
+        glShaderSource(shader, 1, &source, nullptr);
+        glCompileShader(shader);
+        GLint compiled = GL_FALSE;
+        glGetShaderiv(shader, GL_COMPILE_STATUS, &compiled);
+        if (compiled == GL_FALSE)
+        {
+            char log[1024]{};
+            glGetShaderInfoLog(shader, sizeof(log), nullptr, log);
+            error = log;
+            return false;
+        }
+        return true;
+    }
+
+    void Renderer::DeleteFramebuffer()
+    {
+        if (depthBuffer_ != 0)
+        {
+            glDeleteRenderbuffers(1, &depthBuffer_);
+            depthBuffer_ = 0;
+        }
+        if (colorTexture_ != 0)
+        {
+            glDeleteTextures(1, &colorTexture_);
+            colorTexture_ = 0;
+        }
+        if (framebuffer_ != 0)
+        {
+            glDeleteFramebuffers(1, &framebuffer_);
+            framebuffer_ = 0;
+        }
+        width_ = 0;
+        height_ = 0;
+    }
+
+    void Renderer::DeleteMesh(Mesh& mesh)
+    {
+        if (mesh.ebo != 0)
+        {
+            glDeleteBuffers(1, &mesh.ebo);
+        }
+        if (mesh.vbo != 0)
+        {
+            glDeleteBuffers(1, &mesh.vbo);
+        }
+        if (mesh.vao != 0)
+        {
+            glDeleteVertexArrays(1, &mesh.vao);
+        }
+        mesh = {};
+    }
+}

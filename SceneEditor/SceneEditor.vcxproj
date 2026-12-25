@@ -1,0 +1,136 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup Label="ProjectConfigurations">
+    <ProjectConfiguration Include="Debug|Win32"><Configuration>Debug</Configuration><Platform>Win32</Platform></ProjectConfiguration>
+    <ProjectConfiguration Include="Release|Win32"><Configuration>Release</Configuration><Platform>Win32</Platform></ProjectConfiguration>
+    <ProjectConfiguration Include="Debug|x64"><Configuration>Debug</Configuration><Platform>x64</Platform></ProjectConfiguration>
+    <ProjectConfiguration Include="Release|x64"><Configuration>Release</Configuration><Platform>x64</Platform></ProjectConfiguration>
+  </ItemGroup>
+  <PropertyGroup Label="Globals">
+    <VCProjectVersion>18.0</VCProjectVersion>
+    <Keyword>Win32Proj</Keyword>
+    <ProjectGuid>{b6a1f984-42d7-4d65-9e4d-3bbf4f7cb3ec}</ProjectGuid>
+    <RootNamespace>SceneEditor</RootNamespace>
+    <WindowsTargetPlatformVersion>10.0</WindowsTargetPlatformVersion>
+    <ProjectName>SceneEditor</ProjectName>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'" Label="Configuration"><ConfigurationType>Application</ConfigurationType><UseDebugLibraries>true</UseDebugLibraries><PlatformToolset>v145</PlatformToolset><CharacterSet>Unicode</CharacterSet></PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|Win32'" Label="Configuration"><ConfigurationType>Application</ConfigurationType><UseDebugLibraries>false</UseDebugLibraries><PlatformToolset>v145</PlatformToolset><WholeProgramOptimization>true</WholeProgramOptimization><CharacterSet>Unicode</CharacterSet></PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'" Label="Configuration"><ConfigurationType>Application</ConfigurationType><UseDebugLibraries>true</UseDebugLibraries><PlatformToolset>v145</PlatformToolset><CharacterSet>Unicode</CharacterSet></PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'" Label="Configuration"><ConfigurationType>Application</ConfigurationType><UseDebugLibraries>false</UseDebugLibraries><PlatformToolset>v145</PlatformToolset><WholeProgramOptimization>true</WholeProgramOptimization><CharacterSet>Unicode</CharacterSet></PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
+  <ImportGroup Label="ExtensionSettings" />
+  <ImportGroup Label="Shared" />
+  <ImportGroup Label="PropertySheets" />
+  <PropertyGroup Label="UserMacros" />
+  <ItemDefinitionGroup>
+    <ClCompile>
+      <WarningLevel>Level3</WarningLevel>
+      <MultiProcessorCompilation>true</MultiProcessorCompilation>
+      <SDLCheck>true</SDLCheck>
+      <AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions>
+      <AdditionalIncludeDirectories>$(ProjectDir);$(ProjectDir)..\ThirdParty\Generated\glad\include;$(ProjectDir)Include;$(ProjectDir)..\ThirdParty\glfw\include;$(ProjectDir)..\ThirdParty\glfw\src;$(ProjectDir)..\ThirdParty\glm;$(ProjectDir)..\ThirdParty\imgui;$(ProjectDir)..\ThirdParty\imgui\backends;$(ProjectDir)..\ThirdParty\ImGuizmo\src;$(ProjectDir)..\ThirdParty\yaml-cpp\include;$(ProjectDir)..\ThirdParty\yaml-cpp\src;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <PreprocessorDefinitions>_CRT_SECURE_NO_WARNINGS;_GLFW_WIN32;YAML_CPP_STATIC_DEFINE;UNICODE;_UNICODE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <ConformanceMode>true</ConformanceMode>
+      <LanguageStandard>stdcpp20</LanguageStandard>
+    </ClCompile>
+    <Link>
+      <SubSystem>Console</SubSystem>
+      <GenerateDebugInformation>true</GenerateDebugInformation>
+      <AdditionalDependencies>opengl32.lib;comdlg32.lib;user32.lib;gdi32.lib;shell32.lib;ole32.lib;advapi32.lib;imm32.lib;version.lib;winmm.lib;%(AdditionalDependencies)</AdditionalDependencies>
+    </Link>
+  </ItemDefinitionGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)'=='Release'">
+    <ClCompile><PreprocessorDefinitions>NDEBUG;%(PreprocessorDefinitions)</PreprocessorDefinitions></ClCompile>
+    <Link><GenerateDebugInformation>false</GenerateDebugInformation></Link>
+  </ItemDefinitionGroup>
+  <ItemGroup>
+    <ClCompile Include="Source/main.cpp" />
+    <ClCompile Include="Source/EditorApp.cpp" />
+    <ClCompile Include="Source/SceneTypes.cpp" />
+    <ClCompile Include="Source/SceneYaml.cpp" />
+    <ClCompile Include="Source/Renderer.cpp" />
+    <ClCompile Include="..\ThirdParty\Generated/glad/src/gl.c" />
+    <ClCompile Include="..\ThirdParty/imgui/imgui.cpp" />
+    <ClCompile Include="..\ThirdParty/imgui/imgui_draw.cpp" />
+    <ClCompile Include="..\ThirdParty/imgui/imgui_tables.cpp" />
+    <ClCompile Include="..\ThirdParty/imgui/imgui_widgets.cpp" />
+    <ClCompile Include="..\ThirdParty/imgui/imgui_demo.cpp" />
+    <ClCompile Include="..\ThirdParty/imgui/backends/imgui_impl_glfw.cpp" />
+    <ClCompile Include="..\ThirdParty/imgui/backends/imgui_impl_opengl3.cpp" />
+    <ClCompile Include="..\ThirdParty/ImGuizmo/src/ImGuizmo.cpp" />
+    <ClCompile Include="..\ThirdParty/glfw/src/context.c" />
+    <ClCompile Include="..\ThirdParty/glfw/src/init.c" />
+    <ClCompile Include="..\ThirdParty/glfw/src/input.c" />
+    <ClCompile Include="..\ThirdParty/glfw/src/monitor.c" />
+    <ClCompile Include="..\ThirdParty/glfw/src/platform.c" />
+    <ClCompile Include="..\ThirdParty/glfw/src/vulkan.c" />
+    <ClCompile Include="..\ThirdParty/glfw/src/window.c" />
+    <ClCompile Include="..\ThirdParty/glfw/src/egl_context.c" />
+    <ClCompile Include="..\ThirdParty/glfw/src/osmesa_context.c" />
+    <ClCompile Include="..\ThirdParty/glfw/src/null_init.c" />
+    <ClCompile Include="..\ThirdParty/glfw/src/null_monitor.c" />
+    <ClCompile Include="..\ThirdParty/glfw/src/null_window.c" />
+    <ClCompile Include="..\ThirdParty/glfw/src/null_joystick.c" />
+    <ClCompile Include="..\ThirdParty/glfw/src/win32_time.c" />
+    <ClCompile Include="..\ThirdParty/glfw/src/win32_thread.c" />
+    <ClCompile Include="..\ThirdParty/glfw/src/win32_module.c" />
+    <ClCompile Include="..\ThirdParty/glfw/src/win32_init.c" />
+    <ClCompile Include="..\ThirdParty/glfw/src/win32_joystick.c" />
+    <ClCompile Include="..\ThirdParty/glfw/src/win32_monitor.c" />
+    <ClCompile Include="..\ThirdParty/glfw/src/win32_window.c" />
+    <ClCompile Include="..\ThirdParty/glfw/src/wgl_context.c" />
+    <ClCompile Include="..\ThirdParty/yaml-cpp/src/binary.cpp" />
+    <ClCompile Include="..\ThirdParty/yaml-cpp/src/convert.cpp" />
+    <ClCompile Include="..\ThirdParty/yaml-cpp/src/depthguard.cpp" />
+    <ClCompile Include="..\ThirdParty/yaml-cpp/src/directives.cpp" />
+    <ClCompile Include="..\ThirdParty/yaml-cpp/src/emit.cpp" />
+    <ClCompile Include="..\ThirdParty/yaml-cpp/src/emitfromevents.cpp" />
+    <ClCompile Include="..\ThirdParty/yaml-cpp/src/emitter.cpp" />
+    <ClCompile Include="..\ThirdParty/yaml-cpp/src/emitterstate.cpp" />
+    <ClCompile Include="..\ThirdParty/yaml-cpp/src/emitterutils.cpp" />
+    <ClCompile Include="..\ThirdParty/yaml-cpp/src/exceptions.cpp" />
+    <ClCompile Include="..\ThirdParty/yaml-cpp/src/exp.cpp" />
+    <ClCompile Include="..\ThirdParty/yaml-cpp/src/memory.cpp" />
+    <ClCompile Include="..\ThirdParty/yaml-cpp/src/node.cpp" />
+    <ClCompile Include="..\ThirdParty/yaml-cpp/src/nodebuilder.cpp" />
+    <ClCompile Include="..\ThirdParty/yaml-cpp/src/nodeevents.cpp" />
+    <ClCompile Include="..\ThirdParty/yaml-cpp/src/node_data.cpp" />
+    <ClCompile Include="..\ThirdParty/yaml-cpp/src/null.cpp" />
+    <ClCompile Include="..\ThirdParty/yaml-cpp/src/ostream_wrapper.cpp" />
+    <ClCompile Include="..\ThirdParty/yaml-cpp/src/parse.cpp" />
+    <ClCompile Include="..\ThirdParty/yaml-cpp/src/parser.cpp" />
+    <ClCompile Include="..\ThirdParty/yaml-cpp/src/regex_yaml.cpp" />
+    <ClCompile Include="..\ThirdParty/yaml-cpp/src/scanner.cpp" />
+    <ClCompile Include="..\ThirdParty/yaml-cpp/src/scanscalar.cpp" />
+    <ClCompile Include="..\ThirdParty/yaml-cpp/src/scantag.cpp" />
+    <ClCompile Include="..\ThirdParty/yaml-cpp/src/scantoken.cpp" />
+    <ClCompile Include="..\ThirdParty/yaml-cpp/src/simplekey.cpp" />
+    <ClCompile Include="..\ThirdParty/yaml-cpp/src/singledocparser.cpp" />
+    <ClCompile Include="..\ThirdParty/yaml-cpp/src/stream.cpp" />
+    <ClCompile Include="..\ThirdParty/yaml-cpp/src/tag.cpp" />
+    <ClCompile Include="..\ThirdParty/yaml-cpp/src/contrib/graphbuilder.cpp" />
+    <ClCompile Include="..\ThirdParty/yaml-cpp/src/contrib/graphbuilderadapter.cpp" />
+  </ItemGroup>
+  <ItemGroup>
+    <ClInclude Include="Include/SceneTypes.h" />
+    <ClInclude Include="Include/SceneYaml.h" />
+    <ClInclude Include="Include/Renderer.h" />
+    <ClInclude Include="Include/EditorApp.h" />
+    <ClInclude Include="..\ThirdParty\Generated/glad/include/glad/gl.h" />
+    <ClInclude Include="..\ThirdParty\Generated/glad/include/KHR/khrplatform.h" />
+    <ClInclude Include="..\ThirdParty/imgui/imgui.h" />
+    <ClInclude Include="..\ThirdParty/imgui/imconfig.h" />
+    <ClInclude Include="..\ThirdParty/imgui/backends/imgui_impl_glfw.h" />
+    <ClInclude Include="..\ThirdParty/imgui/backends/imgui_impl_opengl3.h" />
+    <ClInclude Include="..\ThirdParty/ImGuizmo/src/ImGuizmo.h" />
+    <ClInclude Include="..\ThirdParty/glfw/include/GLFW/glfw3.h" />
+    <ClInclude Include="..\ThirdParty/glfw/include/GLFW/glfw3native.h" />
+    <ClInclude Include="..\ThirdParty/yaml-cpp/include/yaml-cpp/yaml.h" />
+  </ItemGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+  <ImportGroup Label="ExtensionTargets" />
+</Project>
+
+

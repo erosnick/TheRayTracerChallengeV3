@@ -1,0 +1,579 @@
+#include <algorithm>
+#include <cstdint>
+#include <string>
+
+#define NOMINMAX
+#include <windows.h>
+#include <commdlg.h>
+#include <shlobj.h>
+
+#include "EditorApp.h"
+
+#define GLFW_EXPOSE_NATIVE_WIN32
+#include <GLFW/glfw3native.h>
+#include <glad/gl.h>
+#include <imgui_impl_glfw.h>
+#include <imgui_impl_opengl3.h>
+#include <imgui_internal.h>
+
+#include "SceneYaml.h"
+
+namespace scene_editor
+{
+    namespace
+    {
+        constexpr int kWindowWidth = 1280;
+        constexpr int kWindowHeight = 720;
+        constexpr char kWindowTitle[] = "Ray Tracer Scene Editor";
+        constexpr float kMinViewportSize = 2.0f;
+        constexpr float kDragStep = 0.05f;
+        constexpr float kFineStep = 0.01f;
+        constexpr float kMaxSize = 1000.0f;
+        constexpr auto kClamp = ImGuiSliderFlags_AlwaysClamp;
+        // Screen-space handles remain pickable when the camera lies on an axis plane.
+        constexpr auto kScaleTool = ImGuizmo::SCALEU;
+        constexpr char kScene[] = "Scene";
+        constexpr char kViewport[] = "Viewport";
+        constexpr char kInspector[] = "Inspector";
+
+        void SetupStyle()
+        {
+            auto& io = ImGui::GetIO();
+            auto& style = ImGui::GetStyle();
+            wchar_t folder[MAX_PATH]{};
+            if (SUCCEEDED(SHGetFolderPathW(nullptr, CSIDL_FONTS, nullptr, SHGFP_TYPE_CURRENT, folder)))
+            {
+                const auto font = std::filesystem::path(folder) / L"msyh.ttc";
+                if (std::filesystem::exists(font))
+                {
+                    const auto utf8 = font.u8string();
+                    io.Fonts->AddFontFromFileTTF(reinterpret_cast<const char*>(utf8.c_str()), 16.0f);
+                }
+            }
+            style.WindowPadding = {12, 10};
+            style.FramePadding = {8, 5};
+            style.ItemSpacing = {7, 6};
+            style.FrameRounding = 4;
+            style.TabRounding = 4;
+            style.GrabRounding = 3;
+            style.ScrollbarSize = 10;
+            style.WindowMenuButtonPosition = ImGuiDir_None;
+
+            auto* colors = style.Colors;
+            colors[ImGuiCol_WindowBg] = {0.105f, 0.119f, 0.145f, 1};
+            colors[ImGuiCol_TitleBg] = {0.076f, 0.087f, 0.107f, 1};
+            colors[ImGuiCol_TitleBgActive] = colors[ImGuiCol_TitleBg];
+            colors[ImGuiCol_TabSelected] = colors[ImGuiCol_WindowBg];
+            colors[ImGuiCol_TabDimmedSelected] = colors[ImGuiCol_WindowBg];
+            colors[ImGuiCol_FrameBg] = {0.165f, 0.19f, 0.225f, 1};
+            colors[ImGuiCol_Button] = {0.19f, 0.23f, 0.28f, 1};
+            colors[ImGuiCol_ButtonHovered] = {0.23f, 0.36f, 0.45f, 1};
+            colors[ImGuiCol_Header] = {0.12f, 0.33f, 0.39f, 1};
+            colors[ImGuiCol_CheckMark] = {0.29f, 0.83f, 0.84f, 1};
+            colors[ImGuiCol_TabSelectedOverline] = colors[ImGuiCol_CheckMark];
+            colors[ImGuiCol_TextDisabled] = {0.61f, 0.67f, 0.74f, 1};
+        }
+
+        void ToolButton(const char* label, ImGuizmo::OPERATION tool, ImGuizmo::OPERATION& active)
+        {
+            ImGui::SameLine();
+            const auto color = active == tool ? ImGuiCol_Header : ImGuiCol_Button;
+            ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(color));
+            if (ImGui::Button(label))
+            {
+                active = tool;
+            }
+            ImGui::PopStyleColor();
+        }
+
+        float Axis(ImGuiKey positive, ImGuiKey negative)
+        {
+            return float(ImGui::IsKeyDown(positive)) - float(ImGui::IsKeyDown(negative));
+        }
+    }
+
+    bool EditorApp::Init(std::string& error)
+    {
+        if (!glfwInit())
+        {
+            error = "GLFW 初始化失败";
+            return false;
+        }
+
+        glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 4);
+        glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 5);
+        glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
+        window_ = glfwCreateWindow(kWindowWidth, kWindowHeight, kWindowTitle, nullptr, nullptr);
+        if (window_ == nullptr)
+        {
+            error = "窗口创建失败";
+            glfwTerminate();
+            return false;
+        }
+        glfwSetWindowSizeLimits(window_, 1024, 600, GLFW_DONT_CARE, GLFW_DONT_CARE);
+        glfwMakeContextCurrent(window_);
+        glfwSwapInterval(1);
+
+        if (gladLoadGL(reinterpret_cast<GLADloadfunc>(glfwGetProcAddress)) == 0)
+        {
+            error = "GLAD 加载 OpenGL 函数失败";
+            Shutdown();
+            return false;
+        }
+
+        IMGUI_CHECKVERSION();
+        ImGui::CreateContext();
+        ImGuiIO& io = ImGui::GetIO();
+        io.ConfigFlags |= ImGuiConfigFlags_DockingEnable;
+        io.IniFilename = nullptr;
+        ImGui::StyleColorsDark();
+        SetupStyle();
+        if (!ImGui_ImplGlfw_InitForOpenGL(window_, true) || !ImGui_ImplOpenGL3_Init("#version 450 core"))
+        {
+            error = "ImGui OpenGL 后端初始化失败";
+            Shutdown();
+            return false;
+        }
+
+        if (!renderer_.Init(error))
+        {
+            Shutdown();
+            return false;
+        }
+
+        return true;
+    }
+
+    int EditorApp::Run()
+    {
+        while (!glfwWindowShouldClose(window_))
+        {
+            if (glfwGetWindowAttrib(window_, GLFW_ICONIFIED))
+            {
+                glfwWaitEvents();
+                continue;
+            }
+            glfwPollEvents();
+            ImGui_ImplOpenGL3_NewFrame();
+            ImGui_ImplGlfw_NewFrame();
+            ImGui::NewFrame();
+            ImGuizmo::BeginFrame();
+
+            DrawUi();
+
+            ImGui::Render();
+            int displayWidth = 0;
+            int displayHeight = 0;
+            glfwGetFramebufferSize(window_, &displayWidth, &displayHeight);
+            glBindFramebuffer(GL_FRAMEBUFFER, 0);
+            glViewport(0, 0, displayWidth, displayHeight);
+            glClearColor(0.06f, 0.07f, 0.09f, 1.0f);
+            glClear(GL_COLOR_BUFFER_BIT);
+            ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
+            glfwSwapBuffers(window_);
+        }
+        return 0;
+    }
+
+    void EditorApp::Shutdown()
+    {
+        if (ImGui::GetCurrentContext())
+        {
+            renderer_.Shutdown();
+            if (ImGui::GetIO().BackendRendererUserData)
+            {
+                ImGui_ImplOpenGL3_Shutdown();
+            }
+            if (ImGui::GetIO().BackendPlatformUserData)
+            {
+                ImGui_ImplGlfw_Shutdown();
+            }
+            ImGui::DestroyContext();
+        }
+        if (window_ != nullptr)
+        {
+            glfwDestroyWindow(window_);
+            window_ = nullptr;
+        }
+        glfwTerminate();
+    }
+
+    void EditorApp::DrawUi()
+    {
+        // A drag can finish outside the viewport or while its tab is hidden.
+        if (flying_ && !ImGui::IsMouseDown(ImGuiMouseButton_Right))
+        {
+            flying_ = false;
+            glfwSetInputMode(window_, GLFW_CURSOR, GLFW_CURSOR_NORMAL);
+        }
+        const ImGuiViewport* viewport = ImGui::GetMainViewport();
+        ImGui::SetNextWindowPos(viewport->WorkPos);
+        ImGui::SetNextWindowSize(viewport->WorkSize);
+        ImGui::SetNextWindowViewport(viewport->ID);
+        constexpr ImGuiWindowFlags hostFlags = ImGuiWindowFlags_NoTitleBar
+            | ImGuiWindowFlags_NoCollapse
+            | ImGuiWindowFlags_NoResize
+            | ImGuiWindowFlags_NoMove
+            | ImGuiWindowFlags_NoBringToFrontOnFocus
+            | ImGuiWindowFlags_NoNavFocus
+            | ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoScrollbar;
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
+        ImGui::Begin("EditorDockSpace", nullptr, hostFlags);
+        ImGui::PopStyleVar();
+
+        DrawToolbar();
+        const ImGuiID dockId = ImGui::GetID("EditorDockSpaceId");
+        auto size = ImGui::GetContentRegionAvail();
+        size.y -= ImGui::GetTextLineHeightWithSpacing();
+        SetupDock(dockId, size);
+        ImGui::DockSpace(dockId, size);
+        ImGui::TextDisabled("RMB  Look     WASD  Fly     Q / E  Down / Up     Wheel  Speed  %.2f", camera_.Speed());
+        ImGui::SameLine(0, 30);
+        ImGui::TextUnformatted(status_.c_str());
+        if (ImGui::IsItemHovered())
+        {
+            ImGui::SetTooltip("%s", status_.c_str());
+        }
+        ImGui::End();
+
+        DrawScenePanel();
+        DrawViewport();
+        if (ImGuizmo::IsUsingAny() && !ImGui::IsMouseDown(ImGuiMouseButton_Left))
+        {
+            ImGuizmo::Enable(false);
+            ImGuizmo::Enable(true);
+        }
+
+        DrawInspector();
+    }
+
+    void EditorApp::SetupDock(ImGuiID dockId, const ImVec2& size)
+    {
+        if (dockReady_ || size.x <= 0 || size.y <= 0)
+        {
+            return;
+        }
+
+        constexpr float sceneWidth = 218;
+        constexpr float inspectorWidth = 320;
+        ImGui::DockBuilderAddNode(dockId, ImGuiDockNodeFlags_DockSpace);
+        ImGui::DockBuilderSetNodeSize(dockId, size);
+
+        ImGuiID center = dockId;
+        const auto left = ImGui::DockBuilderSplitNode(center, ImGuiDir_Left, sceneWidth / size.x, nullptr, &center);
+        const auto right = ImGui::DockBuilderSplitNode(center, ImGuiDir_Right,
+            inspectorWidth / (size.x - sceneWidth), nullptr, &center);
+        ImGui::DockBuilderDockWindow(kScene, left);
+        ImGui::DockBuilderDockWindow(kInspector, right);
+        ImGui::DockBuilderDockWindow(kViewport, center);
+        ImGui::DockBuilderFinish(dockId);
+        dockReady_ = true;
+    }
+
+    void EditorApp::DrawToolbar()
+    {
+        if (ImGui::Button("Open YAML"))
+        {
+            SceneFile(false);
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Save YAML"))
+        {
+            SceneFile(true);
+        }
+
+        constexpr float gap = 24.0f;
+        ImGui::SameLine(0, gap);
+        if (ImGui::Button("+ Sphere"))
+        {
+            AddObject(ObjectType::Sphere);
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("+ Plane"))
+        {
+            AddObject(ObjectType::Plane);
+        }
+
+        ImGui::SameLine(0, gap);
+        ImGui::TextDisabled("Gizmo");
+        ImGui::BeginDisabled(flying_ || ImGuizmo::IsUsingAny());
+        ToolButton("Move", ImGuizmo::TRANSLATE, gizmoOperation_);
+        ToolButton("Rotate", ImGuizmo::ROTATE, gizmoOperation_);
+        ToolButton("Scale", kScaleTool, gizmoOperation_);
+        ImGui::SameLine(0, gap);
+        const bool scaling = gizmoOperation_ == kScaleTool;
+        ImGui::BeginDisabled(scaling);
+        if (ImGui::RadioButton("Local", scaling || gizmoMode_ == ImGuizmo::LOCAL))
+        {
+            gizmoMode_ = ImGuizmo::LOCAL;
+        }
+        ImGui::SameLine();
+        if (ImGui::RadioButton("World", !scaling && gizmoMode_ == ImGuizmo::WORLD))
+        {
+            gizmoMode_ = ImGuizmo::WORLD;
+        }
+        ImGui::EndDisabled();
+        ImGui::EndDisabled();
+    }
+
+    void EditorApp::DrawScenePanel()
+    {
+        ImGui::Begin(kScene);
+        ImGui::SeparatorText("Camera");
+        ImGui::SetNextItemWidth(-1);
+        ImGui::DragInt2("##output", &camera_.Resolution().x, 1, 1, 32768, "%d", kClamp);
+        ImGui::SetItemTooltip("Output width and height");
+        ImGui::DragFloat("FOV", &camera_.Fov(), 0.25f, 1, 179, "%.1f deg", kClamp);
+        if (ImGui::Button("Reset view"))
+        {
+            camera_.Reset();
+        }
+
+        ImGui::SeparatorText("Point light");
+        ImGui::SetNextItemWidth(-1);
+        ImGui::DragFloat3("##light", &scene_.Light().Position().x, kDragStep, 0, 0, "%.2f");
+        ImGui::SetItemTooltip("Position X / Y / Z");
+        ImGui::SetNextItemWidth(-1);
+        ImGui::ColorEdit3("##intensity", &scene_.Light().Intensity().x, ImGuiColorEditFlags_Float);
+
+        ImGui::SeparatorText("Objects");
+        for (const auto& object : scene_.Objects())
+        {
+            const bool selected = object.Id() == scene_.SelectedId();
+            const auto label = std::string(ObjectTypeName(object.Type())) + " " + std::to_string(object.Id());
+            if (ImGui::Selectable(label.c_str(), selected))
+            {
+                scene_.Select(object.Id());
+            }
+        }
+        ImGui::End();
+    }
+
+    void EditorApp::DrawViewport()
+    {
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
+        const bool visible = ImGui::Begin(kViewport, nullptr, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+        ImGui::PopStyleVar();
+        const ImVec2 origin = ImGui::GetCursorScreenPos();
+        const ImVec2 size = ImGui::GetContentRegionAvail();
+        if (!visible || size.x < kMinViewportSize || size.y < kMinViewportSize)
+        {
+            ImGui::End();
+            return;
+        }
+
+        const auto& io = ImGui::GetIO();
+        renderer_.Resize(static_cast<int>(size.x * io.DisplayFramebufferScale.x),
+                         static_cast<int>(size.y * io.DisplayFramebufferScale.y));
+        if (!renderer_.Texture())
+        {
+            ImGui::TextUnformatted("Viewport framebuffer unavailable");
+            ImGui::End();
+            return;
+        }
+
+        // ImGui samples the texture later, after input has updated this frame.
+        ImGui::Image(static_cast<ImTextureID>(renderer_.Texture()), size, {0, 1}, {1, 0});
+        const bool hovered = ImGui::IsItemHovered();
+        DrawGizmo(origin, size);
+        HandleViewportInput(hovered, origin, size);
+        renderer_.Render(scene_, camera_);
+        ImGui::End();
+    }
+
+    void EditorApp::DrawInspector()
+    {
+        ImGui::Begin(kInspector);
+        auto* object = scene_.Find(scene_.SelectedId());
+        if (!object)
+        {
+            ImGui::TextDisabled("No selection");
+            ImGui::TextWrapped("Add a sphere or plane, or select an object in the viewport.");
+            ImGui::End();
+            return;
+        }
+
+        ImGui::Text("%s %llu", ObjectTypeName(object->Type()), object->Id());
+        ImGui::SeparatorText("Transform");
+        auto& transform = object->GetTransform();
+        ImGui::DragFloat3("Position", &transform.Position().x, kDragStep, 0, 0, "%.2f");
+        ImGui::DragFloat3("Rotation", &transform.Rotation().x, 0.5f, 0, 0, "%.1f");
+        ImGui::DragFloat3("Scale", &transform.Scale().x, kFineStep, kMinScale, kMaxSize, "%.3f", kClamp);
+        if (object->Type() == ObjectType::Sphere)
+        {
+            ImGui::DragFloat("Radius", &object->Radius(), kFineStep, kMinScale, kMaxSize, "%.3f", kClamp);
+        }
+        else
+        {
+            ImGui::DragFloat2("Size X / Z", &object->PlaneSize().x, kDragStep, kMinScale, kMaxSize, "%.2f", kClamp);
+        }
+
+        ImGui::SeparatorText("Material");
+        auto& material = object->Material();
+        ImGui::ColorEdit3("Color", &material.Color().x);
+        ImGui::PushItemWidth(ImGui::GetContentRegionAvail().x * 0.53f);
+        ImGui::DragFloat("Ambient", &material.Ambient(), kFineStep, 0, 1, "%.2f", kClamp);
+        ImGui::DragFloat("Diffuse", &material.Diffuse(), kFineStep, 0, 1, "%.2f", kClamp);
+        ImGui::DragFloat("Specular", &material.Specular(), kFineStep, 0, 1, "%.2f", kClamp);
+        ImGui::DragFloat("Shininess", &material.Shininess(), 1, 0, 1000, "%.1f", kClamp);
+
+        ImGui::SeparatorText("Ray tracing");
+        ImGui::DragFloat("Reflective", &material.Reflective(), kFineStep, 0, 1, "%.2f", kClamp);
+        ImGui::DragFloat("Transparency", &material.Transparency(), kFineStep, 0, 1, "%.2f", kClamp);
+        ImGui::DragFloat("Refractive index", &material.RefractiveIndex(), kFineStep, 1, 3, "%.3f", kClamp);
+        ImGui::PopItemWidth();
+        ImGui::Spacing();
+        if (ImGui::Button("Delete object"))
+        {
+            scene_.DeleteSelected();
+            status_ = "Object deleted";
+        }
+        ImGui::End();
+    }
+
+    void EditorApp::DrawGizmo(const ImVec2& origin, const ImVec2& size)
+    {
+        auto* object = scene_.Find(scene_.SelectedId());
+        if (!object || flying_)
+        {
+            return;
+        }
+
+        auto& transform = object->GetTransform();
+        auto model = transform.Matrix();
+        const auto view = camera_.View();
+        const auto projection = camera_.Projection(size.x / size.y);
+        if (!ImGuizmo::IsUsingAny() && (projection * view * model[3]).z <= 0.001f)
+        {
+            return;
+        }
+
+        ImGuizmo::SetDrawlist();
+        ImGuizmo::SetRect(origin.x, origin.y, size.x, size.y);
+        const auto mode = gizmoOperation_ == kScaleTool ? ImGuizmo::LOCAL : gizmoMode_;
+        if (!ImGuizmo::Manipulate(&view[0][0], &projection[0][0], gizmoOperation_, mode, &model[0][0]))
+        {
+            return;
+        }
+
+        // Only change the active component to avoid drift during repeated drags.
+        if (gizmoOperation_ == ImGuizmo::TRANSLATE)
+        {
+            transform.Position() = glm::vec3(model[3]);
+            return;
+        }
+
+        Transform edited;
+        if (!edited.SetMatrix(model))
+        {
+            return;
+        }
+        if (gizmoOperation_ == ImGuizmo::ROTATE)
+        {
+            transform.Rotation() = edited.Rotation();
+        }
+        else
+        {
+            transform.Scale() = glm::max(edited.Scale(), glm::vec3(kMinScale));
+        }
+    }
+
+    void EditorApp::HandleViewportInput(bool hovered, const ImVec2& origin, const ImVec2& size)
+    {
+        if (ImGuizmo::IsUsingAny())
+        {
+            return;
+        }
+
+        const auto& io = ImGui::GetIO();
+        if (hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Right))
+        {
+            flying_ = true;
+            glfwSetInputMode(window_, GLFW_CURSOR, GLFW_CURSOR_DISABLED);
+        }
+        else if (flying_)
+        {
+            camera_.Look(io.MouseDelta.x, -io.MouseDelta.y);
+        }
+
+        if (!hovered && !flying_)
+        {
+            return;
+        }
+
+        if (io.MouseWheel != 0.0f)
+        {
+            camera_.AdjustSpeed(io.MouseWheel);
+        }
+        if (!flying_ && ImGui::IsMouseDown(ImGuiMouseButton_Middle))
+        {
+            constexpr float panStep = 0.002f;
+            camera_.Move(0.0f, -io.MouseDelta.x, io.MouseDelta.y, panStep);
+        }
+        if (!flying_ && ImGui::IsMouseClicked(ImGuiMouseButton_Left))
+        {
+            std::uint64_t id = 0;
+            renderer_.Pick(scene_, camera_, {io.MousePos.x, io.MousePos.y}, {origin.x, origin.y}, {size.x, size.y}, id);
+            scene_.Select(id);
+        }
+
+        if (io.WantTextInput || ImGui::IsAnyItemActive() || io.KeyCtrl || io.KeyAlt)
+        {
+            return;
+        }
+        const auto forward = Axis(ImGuiKey_W, ImGuiKey_S);
+        const auto right = Axis(ImGuiKey_D, ImGuiKey_A);
+        const auto up = Axis(ImGuiKey_E, ImGuiKey_Q);
+        constexpr float maxStep = 0.05f;
+        camera_.Move(forward, right, up, std::min(io.DeltaTime, maxStep));
+    }
+
+    void EditorApp::AddObject(ObjectType type)
+    {
+        scene_.Add(type);
+        status_ = std::string("Added ") + ObjectTypeName(type);
+    }
+
+    void EditorApp::SceneFile(bool save)
+    {
+        wchar_t buffer[1024]{};
+        const auto& initial = scenePath_.native();
+        if (initial.size() < std::size(buffer))
+        {
+            std::copy(initial.begin(), initial.end(), buffer);
+        }
+
+        OPENFILENAMEW dialog{};
+        dialog.lStructSize = sizeof(dialog);
+        dialog.hwndOwner = glfwGetWin32Window(window_);
+        dialog.lpstrFile = buffer;
+        dialog.nMaxFile = static_cast<DWORD>(std::size(buffer));
+        dialog.lpstrFilter = L"YAML files\0*.yaml;*.yml\0All files\0*.*\0";
+        dialog.lpstrDefExt = L"yaml";
+        dialog.Flags = OFN_EXPLORER | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR
+            | (save ? OFN_OVERWRITEPROMPT : OFN_FILEMUSTEXIST);
+        const bool chosen = save ? GetSaveFileNameW(&dialog) : GetOpenFileNameW(&dialog);
+        if (!chosen)
+        {
+            if (const auto code = CommDlgExtendedError())
+            {
+                status_ = "File dialog error " + std::to_string(code);
+            }
+            return;
+        }
+
+        const std::filesystem::path path(buffer);
+        std::string error;
+        const bool ok = save ? SceneYaml::Save(path, scene_, camera_, error) : SceneYaml::Load(path, scene_, camera_, error);
+        if (!ok)
+        {
+            status_ = (save ? "Save failed - " : "Load failed - ") + error;
+            return;
+        }
+
+        scenePath_ = path;
+        const auto name = path.filename().u8string();
+        status_ = save ? "Saved " : "Loaded ";
+        status_ += reinterpret_cast<const char*>(name.c_str());
+    }
+}

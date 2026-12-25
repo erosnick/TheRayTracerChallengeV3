@@ -1,0 +1,66 @@
+#pragma once
+
+#include <cstdint>
+#include <string>
+
+#include <glad/gl.h>
+#include <glm/mat4x4.hpp>
+#include <glm/vec2.hpp>
+#include <glm/vec3.hpp>
+
+#include "SceneTypes.h"
+
+namespace scene_editor
+{
+    class Renderer
+    {
+    public:
+        bool Init(std::string& error);
+        void Shutdown();
+        void Resize(int width, int height);
+        void Render(const Scene& scene, const Camera& camera);
+        GLuint Texture() const;
+        bool Pick(const Scene& scene, const Camera& camera, const glm::vec2& mouse, const glm::vec2& origin, const glm::vec2& size, std::uint64_t& id) const;
+
+    private:
+        struct Vertex
+        {
+            glm::vec3 position;
+            glm::vec3 normal;
+        };
+
+        struct Mesh
+        {
+            GLuint vao = 0;
+            GLuint vbo = 0;
+            GLuint ebo = 0;
+            GLsizei indexCount = 0;
+        };
+
+        bool CreateShader(std::string& error);
+        bool CreateMeshes();
+        bool CreateFramebuffer(int width, int height, std::string& error);
+        bool Compile(GLuint shader, const char* source, std::string& error);
+        void DeleteFramebuffer();
+        void DeleteMesh(Mesh& mesh);
+
+        GLuint program_ = 0;
+        GLint modelLocation_ = -1;
+        GLint viewLocation_ = -1;
+        GLint projectionLocation_ = -1;
+        GLint colorLocation_ = -1;
+        GLint selectedLocation_ = -1;
+        GLint lightLocation_ = -1;
+        GLint intensityLocation_ = -1;
+        GLint eyeLocation_ = -1;
+        GLint materialLocation_ = -1;
+        GLint gridLocation_ = -1;
+        Mesh sphere_;
+        Mesh plane_;
+        GLuint colorTexture_ = 0;
+        GLuint depthBuffer_ = 0;
+        GLuint framebuffer_ = 0;
+        int width_ = 0;
+        int height_ = 0;
+    };
+}

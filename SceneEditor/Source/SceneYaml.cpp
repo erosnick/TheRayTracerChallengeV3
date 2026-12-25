@@ -1,0 +1,367 @@
+#include "SceneYaml.h"
+
+#include <cmath>
+#include <fstream>
+#include <stdexcept>
+#include <utility>
+
+#define NOMINMAX
+#include <windows.h>
+
+#include <glm/gtc/matrix_transform.hpp>
+#include <yaml-cpp/yaml.h>
+
+namespace scene_editor
+{
+    namespace
+    {
+        constexpr int kSceneVersion = 1;
+        constexpr char kSphere[] = "sphere";
+        constexpr char kPlane[] = "plane";
+        constexpr char kTranslate[] = "translate";
+        constexpr char kScale[] = "scale";
+        constexpr const char* kRotations[] = {"rotate_x", "rotate_y", "rotate_z"};
+
+        template<int N>
+        YAML::Node Vector(const glm::vec<N, float>& value)
+        {
+            YAML::Node node(YAML::NodeType::Sequence);
+            node.SetStyle(YAML::EmitterStyle::Flow);
+            for (int i = 0; i < N; ++i)
+            {
+                node.push_back(value[i]);
+            }
+            return node;
+        }
+
+        float Number(const YAML::Node& node)
+        {
+            const float value = node.as<float>();
+            if (!std::isfinite(value))
+            {
+                throw YAML::RepresentationException(node.Mark(), "Expected a finite number");
+            }
+            return value;
+        }
+
+        void Read(const YAML::Node& node, float& value)
+        {
+            if (node)
+            {
+                value = Number(node);
+            }
+        }
+
+        template<int N>
+        void Read(const YAML::Node& node, glm::vec<N, float>& value)
+        {
+            if (!node)
+            {
+                return;
+            }
+            if (!node.IsSequence() || node.size() != N)
+            {
+                throw YAML::RepresentationException(node.Mark(), "Invalid vector length");
+            }
+
+            for (int i = 0; i < N; ++i)
+            {
+                value[i] = Number(node[i]);
+            }
+        }
+
+        YAML::Node WriteObject(const SceneObject& object)
+        {
+            const bool sphere = object.Type() == ObjectType::Sphere;
+            const auto& material = object.Material();
+            YAML::Node node;
+            node["type"] = sphere ? kSphere : kPlane;
+            node["color"] = Vector(material.Color());
+            node["ambient"] = material.Ambient();
+            node["diffuse"] = material.Diffuse();
+            node["specular"] = material.Specular();
+            node["shininess"] = material.Shininess();
+            node["reflective"] = material.Reflective();
+            node["transparency"] = material.Transparency();
+            node["refractiveIndex"] = material.RefractiveIndex();
+
+            const auto& transform = object.GetTransform();
+            auto scale = transform.Scale();
+            if (sphere)
+            {
+                // Chapter 8 renders a unit sphere. Keep its effective scale in the operation list.
+                node["radius"] = object.Radius();
+                scale *= object.Radius();
+            }
+            else
+            {
+                node["size"] = Vector(object.PlaneSize());
+            }
+
+            auto steps = node["transform"];
+            steps[0][kTranslate] = Vector(transform.Position());
+            const auto angles = glm::radians(transform.Rotation());
+            for (int axis = 2; axis >= 0; --axis)
+            {
+                if (angles[axis] != 0.0f)
+                {
+                    steps[steps.size()][kRotations[axis]] = angles[axis];
+                }
+            }
+            steps[steps.size()][kScale] = Vector(scale);
+            return node;
+        }
+
+        glm::mat4 ApplyStep(const glm::mat4& model, const YAML::Node& step)
+        {
+            if (!step.IsMap() || step.size() != 1)
+            {
+                throw YAML::RepresentationException(step.Mark(), "Expected one transform operation");
+            }
+
+            const auto key = step.begin()->first.as<std::string>();
+            const auto value = step[key];
+            if (key == kTranslate || key == kScale)
+            {
+                glm::vec3 v;
+                Read(value, v);
+                return key == kTranslate ? glm::translate(model, v) : glm::scale(model, v);
+            }
+
+            for (int axis = 0; axis < 3; ++axis)
+            {
+                if (key == kRotations[axis])
+                {
+                    return glm::rotate(model, Number(value), glm::mat3(1.0f)[axis]);
+                }
+            }
+            throw YAML::RepresentationException(step.Mark(), "Unknown transform " + key);
+        }
+
+        void ReadTransform(const YAML::Node& node, SceneObject& object)
+        {
+            if (!node)
+            {
+                return;
+            }
+
+            auto& transform = object.GetTransform();
+            if (node.IsMap())
+            {
+                // Early editor files stored a TRS map in degrees.
+                Read(node["position"], transform.Position());
+                Read(node["rotation"], transform.Rotation());
+                Read(node[kScale], transform.Scale());
+            }
+            else if (node.IsSequence())
+            {
+                glm::mat4 model(1.0f);
+                for (const auto& step : node)
+                {
+                    model = ApplyStep(model, step);
+                }
+                if (!transform.SetMatrix(model))
+                {
+                    throw YAML::RepresentationException(node.Mark(), "Unsupported transform or zero scale");
+                }
+                if (object.Type() == ObjectType::Sphere)
+                {
+                    transform.Scale() /= object.Radius();
+                }
+            }
+            else
+            {
+                throw YAML::RepresentationException(node.Mark(), "Invalid transform");
+            }
+
+            for (int axis = 0; axis < 3; ++axis)
+            {
+                const float scale = transform.Scale()[axis];
+                if (!std::isfinite(scale) || scale <= 0.0f || !std::isfinite(transform.Position()[axis]))
+                {
+                    throw YAML::RepresentationException(node.Mark(), "Invalid position or scale");
+                }
+            }
+        }
+
+        void ReadObject(const YAML::Node& node, Scene& scene)
+        {
+            const auto type = node["type"].as<std::string>();
+            const bool sphere = type == kSphere || type == "Sphere";
+            if (!sphere && type != kPlane && type != "Plane")
+            {
+                throw YAML::RepresentationException(node.Mark(), "Unknown object " + type);
+            }
+
+            auto& object = scene.Add(sphere ? ObjectType::Sphere : ObjectType::Plane);
+            Read(node["radius"], object.Radius());
+            Read(node["size"], object.PlaneSize());
+            if (object.Radius() <= 0.0f || glm::any(glm::lessThanEqual(object.PlaneSize(), glm::vec2(0))))
+            {
+                throw YAML::RepresentationException(node.Mark(), "Invalid object dimensions");
+            }
+            ReadTransform(node["transform"], object);
+
+            const auto values = node["material"] ? node["material"] : node;
+            auto& material = object.Material();
+            Read(values["color"], material.Color());
+            Read(values["ambient"], material.Ambient());
+            Read(values["diffuse"], material.Diffuse());
+            Read(values["specular"], material.Specular());
+            Read(values["shininess"], material.Shininess());
+            Read(values["reflective"], material.Reflective());
+            Read(values["transparency"], material.Transparency());
+            Read(values["refractiveIndex"], material.RefractiveIndex());
+        }
+
+        void ReadCamera(const YAML::Node& node, Camera& camera)
+        {
+            if (!node)
+            {
+                return;
+            }
+
+            Read(node["from"] ? node["from"] : node["position"], camera.Position());
+            Read(node["to"] ? node["to"] : node["target"], camera.Target());
+            Read(node["up"], camera.Up());
+            if (const auto width = node["horizontal_size"])
+            {
+                camera.Resolution().x = width.as<int>();
+            }
+            if (const auto height = node["vertical_size"])
+            {
+                camera.Resolution().y = height.as<int>();
+            }
+            if (node["field_of_view"])
+            {
+                camera.Fov() = glm::degrees(Number(node["field_of_view"]));
+            }
+            else
+            {
+                Read(node["fov"], camera.Fov());
+            }
+
+            constexpr float minAxisLength = 1e-6f;
+            const auto right = glm::cross(camera.Target() - camera.Position(), camera.Up());
+            if (camera.Resolution().x <= 0 || camera.Resolution().y <= 0
+                || camera.Fov() <= 0.0f || camera.Fov() >= 180.0f
+                || !(glm::length(right) > minAxisLength))
+            {
+                throw YAML::RepresentationException(node.Mark(), "Invalid camera dimensions, FOV or orientation");
+            }
+        }
+
+        void WriteFile(const std::filesystem::path& path, const YAML::Emitter& yaml)
+        {
+            // Replace only after the complete file has reached the destination volume.
+            wchar_t temp[MAX_PATH]{};
+            const auto folder = std::filesystem::absolute(path).parent_path();
+            if (!GetTempFileNameW(folder.c_str(), L"rts", 0, temp))
+            {
+                throw std::runtime_error("Cannot create a temporary scene file");
+            }
+
+            try
+            {
+                std::ofstream output;
+                output.exceptions(std::ios::badbit | std::ios::failbit);
+                output.open(std::filesystem::path(temp), std::ios::binary);
+                output << yaml.c_str() << '\n';
+                output.close();
+                std::filesystem::rename(temp, path);
+            }
+            catch (...)
+            {
+                DeleteFileW(temp);
+                throw;
+            }
+        }
+    }
+
+    bool SceneYaml::Save(const std::filesystem::path& path, const Scene& scene, const Camera& camera, std::string& error)
+    {
+        error.clear();
+        try
+        {
+            YAML::Node root;
+            root["version"] = kSceneVersion;
+            auto view = root["camera"];
+            view["horizontal_size"] = camera.Resolution().x;
+            view["vertical_size"] = camera.Resolution().y;
+            view["field_of_view"] = glm::radians(camera.Fov());
+            view["from"] = Vector(camera.Position());
+            view["to"] = Vector(camera.Target());
+            view["up"] = Vector(camera.Up());
+            root["light"]["position"] = Vector(scene.Light().Position());
+            root["light"]["intensity"] = Vector(scene.Light().Intensity());
+
+            YAML::Node objects(YAML::NodeType::Sequence);
+            for (const auto& object : scene.Objects())
+            {
+                objects.push_back(WriteObject(object));
+            }
+            root["objects"] = objects;
+
+            YAML::Emitter yaml;
+            yaml << root;
+            if (!yaml.good())
+            {
+                throw std::runtime_error(yaml.GetLastError());
+            }
+            WriteFile(path, yaml);
+            return true;
+        }
+        catch (const std::exception& exception)
+        {
+            error = exception.what();
+            return false;
+        }
+    }
+
+    bool SceneYaml::Load(const std::filesystem::path& path, Scene& scene, Camera& camera, std::string& error)
+    {
+        error.clear();
+        try
+        {
+            std::ifstream input(path, std::ios::binary);
+            if (!input)
+            {
+                throw std::runtime_error("Cannot open scene");
+            }
+
+            const auto root = YAML::Load(input);
+            if (!root.IsMap() || !root["objects"].IsSequence())
+            {
+                throw std::runtime_error("Expected a scene with an objects list");
+            }
+            if (root["version"] && root["version"].as<int>() != kSceneVersion)
+            {
+                throw std::runtime_error("Unsupported scene version");
+            }
+
+            // Parse into temporary state so an invalid object leaves the current scene intact.
+            Scene loaded;
+            Camera view;
+            ReadCamera(root["camera"], view);
+            if (const auto light = root["light"])
+            {
+                Read(light["position"], loaded.Light().Position());
+                Read(light["intensity"], loaded.Light().Intensity());
+            }
+
+            for (const auto& node : root["objects"])
+            {
+                ReadObject(node, loaded);
+            }
+            loaded.ClearSelection();
+            scene = std::move(loaded);
+            camera = view;
+            return true;
+        }
+        catch (const std::exception& exception)
+        {
+            error = exception.what();
+            return false;
+        }
+    }
+}
