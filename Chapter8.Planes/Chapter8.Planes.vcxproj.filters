@@ -1,0 +1,47 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<Project ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup>
+    <Filter Include="源文件">
+      <UniqueIdentifier>{4FC737F1-C7A5-4376-A066-2A32D752A2FF}</UniqueIdentifier>
+      <Extensions>cpp;c;cc;cxx;c++;cppm;ixx;def;odl;idl;hpj;bat;asm;asmx</Extensions>
+    </Filter>
+    <Filter Include="头文件">
+      <UniqueIdentifier>{93995380-89BD-4b04-88EB-625FBE52EBFB}</UniqueIdentifier>
+      <Extensions>h;hh;hpp;hxx;h++;hm;inl;inc;ipp;xsd</Extensions>
+    </Filter>
+    <Filter Include="资源文件">
+      <UniqueIdentifier>{67DA6AB6-F800-4c08-8B7A-83BB121AAD01}</UniqueIdentifier>
+      <Extensions>rc;ico;cur;bmp;dlg;rc2;rct;bin;rgs;gif;jpg;jpeg;jpe;resx;tiff;tif;png;wav;mfcribbon-ms</Extensions>
+    </Filter>
+  </ItemGroup>
+  <ItemGroup>
+    <ClCompile Include="PlaneTests.cpp">
+      <Filter>源文件</Filter>
+    </ClCompile>
+    <ClCompile Include="SceneLoader.cpp"><Filter>源文件</Filter></ClCompile>
+    <ClCompile Include="..\Chapter2.Canvas\Canvas.cpp"><Filter>源文件</Filter></ClCompile>
+    <ClCompile Include="..\Chapter5.RaySphereIntersections\Shapes.cpp"><Filter>源文件</Filter></ClCompile>
+    <ClCompile Include="..\Chapter5.RaySphereIntersections\Intersection.cpp"><Filter>源文件</Filter></ClCompile>
+    <ClCompile Include="..\Chapter6.LightAndShading\Lighting.cpp"><Filter>源文件</Filter></ClCompile>
+    <ClCompile Include="..\Chapter7.MakingAScene\Camera.cpp"><Filter>源文件</Filter></ClCompile>
+    <ClCompile Include="..\Chapter7.MakingAScene\World.cpp"><Filter>源文件</Filter></ClCompile>
+    <ClCompile Include="$(Catch2Dir)\extras\catch_amalgamated.cpp">
+      <Filter>源文件</Filter>
+    </ClCompile>
+  </ItemGroup>
+  <ItemGroup>
+    <ClInclude Include="..\Chapter5.RaySphereIntersections\Shapes.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
+    <ClInclude Include="..\Chapter5.RaySphereIntersections\Intersection.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
+    <ClInclude Include="..\Chapter5.RaySphereIntersections\Ray.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
+    <ClInclude Include="SceneLoader.h"><Filter>头文件</Filter></ClInclude>
+    <ClInclude Include="..\Chapter2.Canvas\Canvas.h"><Filter>头文件</Filter></ClInclude>
+    <ClInclude Include="..\Chapter7.MakingAScene\Camera.h"><Filter>头文件</Filter></ClInclude>
+    <ClInclude Include="..\Chapter7.MakingAScene\World.h"><Filter>头文件</Filter></ClInclude>
+  </ItemGroup>
+</Project>

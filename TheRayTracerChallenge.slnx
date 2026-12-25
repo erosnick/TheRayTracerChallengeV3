@@ -13,4 +13,8 @@
   <Project Path="Chapter5.RaySphereIntersections/Chapter5.RaySphereIntersections.vcxproj" Id="90b3241e-d3f7-4f9d-94ae-3122a4c6fd3a" />
   <Project Path="Chapter6.LightAndShading/Chapter6.LightAndShading.vcxproj" Id="336d6602-7e81-4ea2-94a7-874fa1430380" />
   <Project Path="Chapter7.MakingAScene/Chapter7.MakingAScene.vcxproj" Id="bfba0262-9e4e-41e3-bc3f-21833880fe0e" />
+  <Project Path="Chapter8.Planes/Chapter8.Planes.vcxproj" Id="e24fbdf2-d717-4138-bff6-854fc2876fe3">
+    <BuildType Solution="RunTest|*" Project="Debug" />
+  </Project>
+  <Project Path="SceneEditor/SceneEditor.vcxproj" Id="b6a1f984-42d7-4d65-9e4d-3bbf4f7cb3ec" />
 </Solution>

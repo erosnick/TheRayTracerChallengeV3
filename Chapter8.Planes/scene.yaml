@@ -1,0 +1,55 @@
+camera:
+  horizontal_size: 800
+  vertical_size: 400
+  field_of_view: 1.0471975512
+  from: [0, 1.5, -5]
+  to: [0, 1, 0]
+  up: [0, 1, 0]
+
+light:
+  position: [-10, 10, -10]
+  intensity: [1, 1, 1]
+
+objects:
+  - type: plane
+    color: [1, 0.9, 0.9]
+    specular: 0
+
+  - type: plane
+    color: [1, 0.9, 0.9]
+    specular: 0
+    transform:
+      - translate: [0, 0, 5]
+      - rotate_y: -0.7853981634
+      - rotate_x: 1.5707963268
+
+  - type: plane
+    color: [1, 0.9, 0.9]
+    specular: 0
+    transform:
+      - translate: [0, 0, 5]
+      - rotate_y: 0.7853981634
+      - rotate_x: 1.5707963268
+
+  - type: sphere
+    color: [1, 0.8, 0.1]
+    diffuse: 0.7
+    specular: 0.3
+    transform:
+      - translate: [-1.5, 0.33, -0.75]
+      - scale: [0.33, 0.33, 0.33]
+
+  - type: sphere
+    color: [0.1, 1, 0.5]
+    diffuse: 0.7
+    specular: 0.3
+    transform:
+      - translate: [-0.5, 1, 0.5]
+
+  - type: sphere
+    color: [0.5, 1, 0.1]
+    diffuse: 0.7
+    specular: 0.3
+    transform:
+      - translate: [1.5, 0.5, -0.5]
+      - scale: [0.5, 0.5, 0.5]
