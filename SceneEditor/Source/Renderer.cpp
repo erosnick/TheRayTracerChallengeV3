@@ -224,15 +224,27 @@ void main()
             return false;
         }
 
+        // 把鼠标屏幕坐标变换到NDC空间
         const float ndcX = ((mouse.x - origin.x) / size.x) * 2.0f - 1.0f;
         const float ndcY = 1.0f - ((mouse.y - origin.y) / size.y) * 2.0f;
-        const auto inverseView = glm::inverse(camera.View());
-        const auto nearPoint = glm::inverse(camera.Projection(size.x / size.y)) * glm::vec4(ndcX, ndcY, -1.0f, 1.0f);
-        const glm::vec3 ray = glm::mat3(inverseView) * glm::vec3(nearPoint) / nearPoint.w;
-        const glm::vec3 rayOrigin = camera.Position() + ray;
-        const glm::vec3 rayDirection = glm::normalize(ray);
 
-        float bestDistance = glm::length(ray) * (kFarPlane / kNearPlane - 1.0f);
+        // 构建近裁剪面点并变换到相机空间
+        const auto nearPoint = glm::inverse(camera.Projection(size.x / size.y)) * glm::vec4(ndcX, ndcY, -1.0f, 1.0f);
+
+        // 这里有一个关系：
+		// 世界近裁剪面点 = 相机位置 + 相机旋转 × 相机空间近裁剪面向量
+		// const glm::vec4 nearWorldH = inverseView* nearPoint;
+		// const glm::vec3 nearWorld = glm::vec3(nearWorldH) / nearWorldH.w;
+		// const glm::vec3 ray = nearWorld - camera.Position();
+		// const glm::vec3 rayOrigin = nearWorld;
+
+        const auto inverseView = glm::inverse(camera.View());
+		const glm::vec3 nearView = glm::vec3(nearPoint) / nearPoint.w;
+		const glm::vec3 cameraToNear = glm::mat3(inverseView) * nearView;
+		const glm::vec3 rayOrigin = camera.Position() + cameraToNear;
+		const glm::vec3 rayDirection = glm::normalize(cameraToNear);
+
+        float bestDistance = glm::length(cameraToNear) * (kFarPlane / kNearPlane - 1.0f);
         std::uint64_t bestId = 0;
         for (const auto& object : scene.Objects())
         {
