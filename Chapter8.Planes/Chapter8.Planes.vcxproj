@@ -149,7 +149,10 @@
     </Manifest>
   </ItemDefinitionGroup>
   <ItemGroup>
-    <ClCompile Include="PlaneTests.cpp" />
+    <ClCompile Include="main.cpp" />
+    <ClCompile Include="PlaneTests.cpp">
+      <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='Release|x64'">true</ExcludedFromBuild>
+    </ClCompile>
     <ClCompile Include="SceneLoader.cpp" />
     <ClCompile Include="..\Chapter2.Canvas\Canvas.cpp" />
     <ClCompile Include="..\Chapter5.RaySphereIntersections\Shapes.cpp" />
@@ -157,7 +160,9 @@
     <ClCompile Include="..\Chapter6.LightAndShading\Lighting.cpp" />
     <ClCompile Include="..\Chapter7.MakingAScene\Camera.cpp" />
     <ClCompile Include="..\Chapter7.MakingAScene\World.cpp" />
-    <ClCompile Include="$(Catch2Dir)\extras\catch_amalgamated.cpp" />
+    <ClCompile Include="$(Catch2Dir)\extras\catch_amalgamated.cpp">
+      <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='Release|x64'">true</ExcludedFromBuild>
+    </ClCompile>
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="..\Chapter5.RaySphereIntersections\Shapes.h" />

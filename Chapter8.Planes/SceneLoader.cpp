@@ -2,6 +2,7 @@
 
 #include "../Chapter4.Transformations/Transformations.h"
 
+#include <cmath>
 #include <fstream>
 #include <sstream>
 #include <stdexcept>
@@ -148,6 +149,7 @@ LoadedScene loadScene(const std::filesystem::path& path)
         throw std::runtime_error("Unable to open scene file: " + path.string());
     }
 
+    bool editorCamera = false;
     std::size_t horizontalSize = 0;
     std::size_t verticalSize = 0;
     double fieldOfView = 0;
@@ -223,6 +225,10 @@ LoadedScene loadScene(const std::filesystem::path& path)
         {
             applyObject(*currentObject, operation, value);
         }
+        else if (key == "version")
+        {
+            editorCamera = value == "1";
+        }
         else if (key == "horizontal_size")
         {
             horizontalSize = static_cast<std::size_t>(std::stoul(value));
@@ -264,7 +270,20 @@ LoadedScene loadScene(const std::filesystem::path& path)
 
     LoadedScene scene;
     scene.camera = std::make_unique<Camera>(horizontalSize, verticalSize, fieldOfView);
-    scene.camera->setTransform(viewTransform(from, to, up));
+    auto view = viewTransform(from, to, up);
+    if (editorCamera)
+    {
+        // Match GLM's unit axes and compensate for rayForPixel's reversed X.
+        const double axisLength = magnitude(vector(view(0, 0), view(0, 1), view(0, 2)));
+        if (!std::isfinite(axisLength) || axisLength <= 0.0)
+        {
+            throw std::runtime_error("Invalid editor camera orientation");
+        }
+
+        const double scale = 1.0 / axisLength;
+        view = scaling(-scale, scale, 1) * view;
+    }
+    scene.camera->setTransform(view);
     scene.world.setLight(pointLight(lightPosition, lightIntensity));
 
     for (const ObjectData& data : objects)

@@ -1,55 +1,65 @@
+version: 1
 camera:
-  horizontal_size: 800
-  vertical_size: 400
-  field_of_view: 1.0471975512
-  from: [0, 1.5, -5]
-  to: [0, 1, 0]
+  horizontal_size: 1280
+  vertical_size: 720
+  field_of_view: 0.959931076
+  from: [2.47954679, 3.3837893, 11.1621714]
+  to: [1.95680463, 1.46238923, 2.8534708]
   up: [0, 1, 0]
-
 light:
-  position: [-10, 10, -10]
+  position: [-6, 9, 6]
   intensity: [1, 1, 1]
-
 objects:
-  - type: plane
-    color: [1, 0.9, 0.9]
-    specular: 0
-
-  - type: plane
-    color: [1, 0.9, 0.9]
-    specular: 0
-    transform:
-      - translate: [0, 0, 5]
-      - rotate_y: -0.7853981634
-      - rotate_x: 1.5707963268
-
-  - type: plane
-    color: [1, 0.9, 0.9]
-    specular: 0
-    transform:
-      - translate: [0, 0, 5]
-      - rotate_y: 0.7853981634
-      - rotate_x: 1.5707963268
-
   - type: sphere
-    color: [1, 0.8, 0.1]
-    diffuse: 0.7
-    specular: 0.3
+    color: [1, 0, 0.180392161]
+    ambient: 0.100000001
+    diffuse: 0.899999976
+    specular: 0.899999976
+    shininess: 200
+    reflective: 0
+    transparency: 0
+    refractiveIndex: 1
+    radius: 1
     transform:
-      - translate: [-1.5, 0.33, -0.75]
-      - scale: [0.33, 0.33, 0.33]
-
+      - translate: [0, 1, 0]
+      - scale: [1, 1, 1]
+  - type: plane
+    color: [0.449999988, 0.550000012, 0.649999976]
+    ambient: 0.100000001
+    diffuse: 0.899999976
+    specular: 0.899999976
+    shininess: 200
+    reflective: 0
+    transparency: 0
+    refractiveIndex: 1
+    size: [20, 20]
+    transform:
+      - translate: [0, 0, 0]
+      - scale: [1, 1, 1]
   - type: sphere
-    color: [0.1, 1, 0.5]
-    diffuse: 0.7
-    specular: 0.3
+    color: [0.180392161, 1, 0.180392161]
+    ambient: 0.100000001
+    diffuse: 0.899999976
+    specular: 0.899999976
+    shininess: 200
+    reflective: 0
+    transparency: 0
+    refractiveIndex: 1
+    radius: 1
     transform:
-      - translate: [-0.5, 1, 0.5]
-
-  - type: sphere
-    color: [0.5, 1, 0.1]
-    diffuse: 0.7
-    specular: 0.3
+      - translate: [3.04907918, 1, 0]
+      - scale: [1, 1, 1]
+  - type: plane
+    color: [0.449999988, 0.550000012, 0.649999976]
+    ambient: 0.100000001
+    diffuse: 0.899999976
+    specular: 0.899999976
+    shininess: 200
+    reflective: 0
+    transparency: 0
+    refractiveIndex: 1
+    size: [20, 20]
     transform:
-      - translate: [1.5, 0.5, -0.5]
-      - scale: [0.5, 0.5, 0.5]
+      - translate: [0, 2.13409493e-07, -4.88224077]
+      - rotate_x: 1.57079637
+      - scale: [1, 1, 1]
