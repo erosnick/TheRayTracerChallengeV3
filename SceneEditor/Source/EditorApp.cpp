@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <string>
+#include <utility>
 
 #define NOMINMAX
 #include <windows.h>
@@ -35,6 +36,8 @@ namespace scene_editor
         constexpr char kScene[] = "Scene";
         constexpr char kViewport[] = "Viewport";
         constexpr char kInspector[] = "Inspector";
+        constexpr char kDeletePopup[] = "Delete object?";
+        constexpr std::size_t kHistoryLimit = 50;
 
         void SetupStyle()
         {
@@ -200,6 +203,8 @@ namespace scene_editor
 
     void EditorApp::DrawUi()
     {
+        HandleShortcuts();
+
         // A drag can finish outside the viewport or while its tab is hidden.
         if (flying_ && !ImGui::IsMouseDown(ImGuiMouseButton_Right))
         {
@@ -243,8 +248,14 @@ namespace scene_editor
             ImGuizmo::Enable(false);
             ImGuizmo::Enable(true);
         }
+        if (gizmoEditing_ && !ImGui::IsMouseDown(ImGuiMouseButton_Left))
+        {
+            FinishEdit();
+            gizmoEditing_ = false;
+        }
 
         DrawInspector();
+        DrawDeletePopup();
     }
 
     void EditorApp::SetupDock(ImGuiID dockId, const ImVec2& size)
@@ -272,6 +283,21 @@ namespace scene_editor
 
     void EditorApp::DrawToolbar()
     {
+        ImGui::BeginDisabled(undo_.empty());
+        if (ImGui::Button("Undo"))
+        {
+            Undo();
+        }
+        ImGui::EndDisabled();
+        ImGui::SameLine();
+        ImGui::BeginDisabled(redo_.empty());
+        if (ImGui::Button("Redo"))
+        {
+            Redo();
+        }
+        ImGui::EndDisabled();
+        ImGui::SameLine(0, 12);
+
         if (ImGui::Button("Open YAML"))
         {
             SceneFile(false);
@@ -393,12 +419,16 @@ namespace scene_editor
             return;
         }
 
+        const auto before = scene_.Capture();
         ImGui::Text("%s %llu", ObjectTypeName(object->Type()), object->Id());
         ImGui::SeparatorText("Transform");
         auto& transform = object->GetTransform();
         ImGui::DragFloat3("Position", &transform.Position().x, kDragStep, 0, 0, "%.2f");
+        TrackTransform(before);
         ImGui::DragFloat3("Rotation", &transform.Rotation().x, 0.5f, 0, 0, "%.1f");
+        TrackTransform(before);
         ImGui::DragFloat3("Scale", &transform.Scale().x, kFineStep, kMinScale, kMaxSize, "%.3f", kClamp);
+        TrackTransform(before);
         if (object->Type() == ObjectType::Sphere)
         {
             ImGui::DragFloat("Radius", &object->Radius(), kFineStep, kMinScale, kMaxSize, "%.3f", kClamp);
@@ -425,8 +455,7 @@ namespace scene_editor
         ImGui::Spacing();
         if (ImGui::Button("Delete object"))
         {
-            scene_.DeleteSelected();
-            status_ = "Object deleted";
+            AskDelete();
         }
         ImGui::End();
     }
@@ -451,6 +480,11 @@ namespace scene_editor
         ImGuizmo::SetDrawlist();
         ImGuizmo::SetRect(origin.x, origin.y, size.x, size.y);
         const auto mode = gizmoOperation_ == kScaleTool ? ImGuizmo::LOCAL : gizmoMode_;
+        if (!gizmoEditing_ && ImGui::IsMouseDown(ImGuiMouseButton_Left))
+        {
+            BeginEdit();
+            gizmoEditing_ = true;
+        }
         if (!ImGuizmo::Manipulate(&view[0][0], &projection[0][0], gizmoOperation_, mode, &model[0][0]))
         {
             return;
@@ -521,7 +555,8 @@ namespace scene_editor
         {
             return;
         }
-        const auto forward = Axis(ImGuiKey_W, ImGuiKey_S);
+        const float forward = scene_.SelectedId() != 0 && !flying_
+            ? 0.0f : Axis(ImGuiKey_W, ImGuiKey_S);
         const auto right = Axis(ImGuiKey_D, ImGuiKey_A);
         const auto up = Axis(ImGuiKey_E, ImGuiKey_Q);
         constexpr float maxStep = 0.05f;
@@ -532,6 +567,204 @@ namespace scene_editor
     {
         scene_.Add(type);
         status_ = std::string("Added ") + ObjectTypeName(type);
+    }
+
+    void EditorApp::HandleShortcuts()
+    {
+        const auto& io = ImGui::GetIO();
+        if (io.WantTextInput || ImGui::IsAnyItemActive() || ImGui::IsPopupOpen(kDeletePopup))
+        {
+            return;
+        }
+
+        if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_Z, false))
+        {
+            Undo();
+            return;
+        }
+        if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_Y, false))
+        {
+            Redo();
+            return;
+        }
+
+        if (scene_.SelectedId() == 0 || flying_)
+        {
+            return;
+        }
+        if (ImGui::IsKeyPressed(ImGuiKey_W, false))
+        {
+            gizmoOperation_ = ImGuizmo::TRANSLATE;
+        }
+        else if (ImGui::IsKeyPressed(ImGuiKey_S, false))
+        {
+            gizmoOperation_ = kScaleTool;
+        }
+        else if (ImGui::IsKeyPressed(ImGuiKey_R, false))
+        {
+            gizmoOperation_ = ImGuizmo::ROTATE;
+        }
+        else if (ImGui::IsKeyPressed(ImGuiKey_Delete, false))
+        {
+            AskDelete();
+        }
+    }
+
+    void EditorApp::DrawDeletePopup()
+    {
+        if (!ImGui::BeginPopupModal(kDeletePopup, nullptr, ImGuiWindowFlags_AlwaysAutoResize))
+        {
+            return;
+        }
+
+        const auto* object = scene_.Find(deleteId_);
+        if (!object)
+        {
+            ImGui::CloseCurrentPopup();
+            ImGui::EndPopup();
+            return;
+        }
+
+        ImGui::Text("Delete %s %llu?", ObjectTypeName(object->Type()), object->Id());
+        ImGui::Separator();
+        if (ImGui::Button("Delete", {100, 0}))
+        {
+            DeletePending();
+        }
+        ImGui::SetItemDefaultFocus();
+        ImGui::SameLine();
+        if (ImGui::Button("Cancel", {100, 0}))
+        {
+            deleteId_ = 0;
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::EndPopup();
+    }
+
+    void EditorApp::AskDelete()
+    {
+        const auto id = scene_.SelectedId();
+        if (id == 0 || scene_.Find(id) == nullptr)
+        {
+            return;
+        }
+
+        deleteId_ = id;
+        ImGui::OpenPopup(kDeletePopup);
+    }
+
+    void EditorApp::DeletePending()
+    {
+        if (scene_.Find(deleteId_) != nullptr)
+        {
+            BeginEdit();
+            scene_.Select(deleteId_);
+            scene_.DeleteSelected();
+            FinishEdit();
+            status_ = "Object deleted";
+        }
+        deleteId_ = 0;
+        ImGui::CloseCurrentPopup();
+    }
+
+    void EditorApp::BeginEdit()
+    {
+        if (!edit_)
+        {
+            edit_ = scene_.Capture();
+        }
+    }
+
+    void EditorApp::BeginEdit(const Scene::Snapshot& before)
+    {
+        if (!edit_)
+        {
+            edit_ = before;
+        }
+    }
+
+    void EditorApp::FinishEdit()
+    {
+        if (!edit_)
+        {
+            return;
+        }
+
+        auto before = std::move(*edit_);
+        edit_.reset();
+        if (scene_.Matches(before))
+        {
+            return;
+        }
+
+        undo_.push_back(std::move(before));
+        if (undo_.size() > kHistoryLimit)
+        {
+            undo_.erase(undo_.begin());
+        }
+        redo_.clear();
+    }
+
+    void EditorApp::Undo()
+    {
+        FinishEdit();
+        if (undo_.empty())
+        {
+            return;
+        }
+
+        auto current = scene_.Capture();
+        auto before = std::move(undo_.back());
+        undo_.pop_back();
+        redo_.push_back(std::move(current));
+        if (redo_.size() > kHistoryLimit)
+        {
+            redo_.erase(redo_.begin());
+        }
+        scene_.Restore(before);
+        status_ = "Undo";
+    }
+
+    void EditorApp::Redo()
+    {
+        FinishEdit();
+        if (redo_.empty())
+        {
+            return;
+        }
+
+        auto current = scene_.Capture();
+        auto after = std::move(redo_.back());
+        redo_.pop_back();
+        undo_.push_back(std::move(current));
+        if (undo_.size() > kHistoryLimit)
+        {
+            undo_.erase(undo_.begin());
+        }
+        scene_.Restore(after);
+        status_ = "Redo";
+    }
+
+    void EditorApp::ClearHistory()
+    {
+        edit_.reset();
+        undo_.clear();
+        redo_.clear();
+    }
+
+    void EditorApp::TrackTransform(const Scene::Snapshot& before)
+    {
+        if (!ImGui::IsItemActive() && !ImGui::IsItemActivated()
+            && !ImGui::IsItemDeactivatedAfterEdit())
+        {
+            return;
+        }
+
+        BeginEdit(before);
+        if (ImGui::IsItemDeactivatedAfterEdit())
+        {
+            FinishEdit();
+        }
     }
 
     void EditorApp::SceneFile(bool save)
@@ -572,6 +805,12 @@ namespace scene_editor
         }
 
         scenePath_ = path;
+        if (!save)
+        {
+            ClearHistory();
+            deleteId_ = 0;
+            gizmoEditing_ = false;
+        }
         const auto name = path.filename().u8string();
         status_ = save ? "Saved " : "Loaded ";
         status_ += reinterpret_cast<const char*>(name.c_str());

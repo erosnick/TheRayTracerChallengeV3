@@ -140,8 +140,21 @@ namespace scene_editor
     class Scene
     {
     public:
+        class Snapshot
+        {
+        private:
+            friend class Scene;
+            std::vector<SceneObject> objects_;
+            std::uint64_t selectedId_ = 0;
+            std::uint64_t nextId_ = 1;
+        };
+
         SceneObject& Add(ObjectType type);
         void DeleteSelected();
+
+        Snapshot Capture() const;
+        void Restore(const Snapshot& snapshot);
+        bool Matches(const Snapshot& snapshot) const;
 
         const std::vector<SceneObject>& Objects() const;
         SceneObject* Find(std::uint64_t id);

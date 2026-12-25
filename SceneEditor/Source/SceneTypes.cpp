@@ -15,6 +15,16 @@ namespace scene_editor
         constexpr float kMinMoveSpeed = 0.25f;
         constexpr float kMaxMoveSpeed = 100.0f;
         constexpr float kSpeedStep = 1.0f;
+
+        bool Same(const glm::vec3& left, const glm::vec3& right)
+        {
+            return left.x == right.x && left.y == right.y && left.z == right.z;
+        }
+
+        bool Same(const glm::vec2& left, const glm::vec2& right)
+        {
+            return left.x == right.x && left.y == right.y;
+        }
     }
 
     glm::vec3& Transform::Position() { return position_; }
@@ -175,6 +185,59 @@ namespace scene_editor
     {
         std::erase_if(objects_, [this](const SceneObject& object) { return object.Id() == selectedId_; });
         ClearSelection();
+    }
+
+    Scene::Snapshot Scene::Capture() const
+    {
+        Snapshot snapshot;
+        snapshot.objects_ = objects_;
+        snapshot.selectedId_ = selectedId_;
+        snapshot.nextId_ = nextId_;
+        return snapshot;
+    }
+
+    void Scene::Restore(const Snapshot& snapshot)
+    {
+        objects_ = snapshot.objects_;
+        selectedId_ = snapshot.selectedId_;
+        nextId_ = snapshot.nextId_;
+    }
+
+    bool Scene::Matches(const Snapshot& snapshot) const
+    {
+        if (nextId_ != snapshot.nextId_ || objects_.size() != snapshot.objects_.size())
+        {
+            return false;
+        }
+
+        for (std::size_t index = 0; index < objects_.size(); ++index)
+        {
+            const auto& current = objects_[index];
+            const auto& saved = snapshot.objects_[index];
+            const auto& currentTransform = current.GetTransform();
+            const auto& savedTransform = saved.GetTransform();
+            const auto& currentMaterial = current.Material();
+            const auto& savedMaterial = saved.Material();
+            if (current.id_ != saved.id_ || current.type_ != saved.type_
+                || !Same(currentTransform.Position(), savedTransform.Position())
+                || !Same(currentTransform.Rotation(), savedTransform.Rotation())
+                || !Same(currentTransform.Scale(), savedTransform.Scale())
+                || !Same(currentMaterial.Color(), savedMaterial.Color())
+                || currentMaterial.Ambient() != savedMaterial.Ambient()
+                || currentMaterial.Diffuse() != savedMaterial.Diffuse()
+                || currentMaterial.Specular() != savedMaterial.Specular()
+                || currentMaterial.Shininess() != savedMaterial.Shininess()
+                || currentMaterial.Reflective() != savedMaterial.Reflective()
+                || currentMaterial.Transparency() != savedMaterial.Transparency()
+                || currentMaterial.RefractiveIndex() != savedMaterial.RefractiveIndex()
+                || current.radius_ != saved.radius_
+                || !Same(current.planeSize_, saved.planeSize_))
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     const std::vector<SceneObject>& Scene::Objects() const { return objects_; }
