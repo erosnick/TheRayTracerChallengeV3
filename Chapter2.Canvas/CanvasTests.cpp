@@ -54,7 +54,7 @@ SCENARIO("Constructing the PPM pixel data")
     CHECK(canvas.toPpm() ==
           "P3\n5 3\n255\n"
           "255 0 0 0 0 0 0 0 0 0 0 0 0 0 0\n"
-          "0 0 0 0 0 0 0 128 0 0 0 0 0 0 0\n"
+          "0 0 0 0 0 0 0 186 0 0 0 0 0 0 0\n"
           "0 0 0 0 0 0 0 0 0 0 0 0 0 0 255\n");
 }
 
@@ -73,10 +73,20 @@ SCENARIO("Splitting long lines in PPM files")
 
     CHECK(canvas.toPpm() ==
           "P3\n10 2\n255\n"
-          "255 204 153 255 204 153 255 204 153 255 204 153 255 204 153 255 204\n"
-          "153 255 204 153 255 204 153 255 204 153 255 204 153\n"
-          "255 204 153 255 204 153 255 204 153 255 204 153 255 204 153 255 204\n"
-          "153 255 204 153 255 204 153 255 204 153 255 204 153\n");
+          "255 230 202 255 230 202 255 230 202 255 230 202 255 230 202 255 230\n"
+          "202 255 230 202 255 230 202 255 230 202 255 230 202\n"
+          "255 230 202 255 230 202 255 230 202 255 230 202 255 230 202 255 230\n"
+          "202 255 230 202 255 230 202 255 230 202 255 230 202\n");
+}
+
+SCENARIO("Applying the PPM gamma curve to linear canvas colors")
+{
+    Canvas canvas(1, 1);
+    const Color linear(0.25, 0.5, 0.75);
+    canvas.writePixel(0, 0, linear);
+
+    CHECK(canvas.pixelAt(0, 0) == linear);
+    CHECK(canvas.toPpm() == "P3\n1 1\n255\n136 186 224\n");
 }
 
 SCENARIO("PPM files are terminated by a newline character")

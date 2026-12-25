@@ -12,6 +12,7 @@ namespace
 {
 constexpr int ppmMaxChannel = 255;
 constexpr std::size_t ppmLineLimit = 70;
+constexpr double ppmGamma = 2.2;
 constexpr Color black(0, 0, 0);
 
 std::size_t checkedArea(std::size_t width, std::size_t height)
@@ -36,7 +37,9 @@ int ppmChannel(double value)
         return 0;
     }
 
-    return static_cast<int>(std::round(std::clamp(value, 0.0, 1.0) * ppmMaxChannel));
+    const double linear = std::clamp(value, 0.0, 1.0);
+    const double encoded = std::pow(linear, 1.0 / ppmGamma);
+    return static_cast<int>(std::round(encoded * ppmMaxChannel));
 }
 
 void appendChannel(std::string& ppm, double value, std::size_t& lineLength)
