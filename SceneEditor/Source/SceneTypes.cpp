@@ -141,6 +141,12 @@ namespace scene_editor
 
     void Camera::Look(float deltaX, float deltaY)
     {
+        // Rebuilding a stationary view can round the saved target.
+        if (deltaX == 0.0f && deltaY == 0.0f)
+        {
+            return;
+        }
+
         constexpr float pitchLimit = glm::radians(89.0f);
         const glm::vec3 up = glm::normalize(up_);
         const glm::vec3 forward = target_ - position_;
@@ -159,6 +165,14 @@ namespace scene_editor
         const glm::vec3 rightAxis = glm::normalize(glm::cross(direction, up_));
         const auto motion = direction * forward + rightAxis * right + glm::normalize(up_) * up;
         const auto offset = motion * moveSpeed_ * deltaTime;
+        position_ += offset;
+        target_ += offset;
+    }
+
+    void Camera::Zoom(float distance)
+    {
+        const glm::vec3 direction = glm::normalize(target_ - position_);
+        const auto offset = direction * distance;
         position_ += offset;
         target_ += offset;
     }
@@ -205,7 +219,22 @@ namespace scene_editor
 
     bool Scene::Matches(const Snapshot& snapshot) const
     {
-        if (nextId_ != snapshot.nextId_ || objects_.size() != snapshot.objects_.size())
+        return nextId_ == snapshot.nextId_
+            && std::ranges::equal(objects_, snapshot.objects_, {}, &SceneObject::Id, &SceneObject::Id)
+            && SameObjects(snapshot.objects_);
+    }
+
+    bool Scene::SameContent(const Scene& saved) const
+    {
+        // Selection and object IDs are local to the editor.
+        return light_.Position() == saved.light_.Position()
+            && light_.Intensity() == saved.light_.Intensity()
+            && SameObjects(saved.objects_);
+    }
+
+    bool Scene::SameObjects(const std::vector<SceneObject>& objects) const
+    {
+        if (objects_.size() != objects.size())
         {
             return false;
         }
@@ -213,12 +242,12 @@ namespace scene_editor
         for (std::size_t index = 0; index < objects_.size(); ++index)
         {
             const auto& current = objects_[index];
-            const auto& saved = snapshot.objects_[index];
+            const auto& saved = objects[index];
             const auto& currentTransform = current.GetTransform();
             const auto& savedTransform = saved.GetTransform();
             const auto& currentMaterial = current.Material();
             const auto& savedMaterial = saved.Material();
-            if (current.id_ != saved.id_ || current.type_ != saved.type_
+            if (current.type_ != saved.type_
                 || !Same(currentTransform.Position(), savedTransform.Position())
                 || !Same(currentTransform.Rotation(), savedTransform.Rotation())
                 || !Same(currentTransform.Scale(), savedTransform.Scale())

@@ -34,9 +34,12 @@ namespace scene_editor
         void DrawGizmo(const ImVec2& origin, const ImVec2& size);
         void HandleViewportInput(bool hovered, const ImVec2& origin, const ImVec2& size);
         void HandleShortcuts();
+        void DrawNewScenePopup();
         void DrawDeletePopup();
         void AddObject(ObjectType type);
-        void SceneFile(bool save);
+        bool SceneFile(bool save);
+        void NewScene();
+        void AskNewScene();
         void AskDelete();
         void DeletePending();
         void BeginEdit();
@@ -46,14 +49,19 @@ namespace scene_editor
         void Redo();
         void ClearHistory();
         void TrackTransform(const Scene::Snapshot& before);
+        bool IsDirty() const;
+        void MarkSaved();
 
+        static constexpr char kDefaultScene[] = "scene.yaml";
         GLFWwindow* window_ = nullptr;
         Scene scene_;
+        Scene savedScene_;
         Camera camera_;
+        Camera savedCamera_;
         Renderer renderer_;
         ImGuizmo::OPERATION gizmoOperation_ = ImGuizmo::TRANSLATE;
         ImGuizmo::MODE gizmoMode_ = ImGuizmo::LOCAL;
-        std::filesystem::path scenePath_ = "scene.yaml";
+        std::filesystem::path scenePath_ = kDefaultScene;
         std::string status_;
         std::vector<Scene::Snapshot> undo_;
         std::vector<Scene::Snapshot> redo_;

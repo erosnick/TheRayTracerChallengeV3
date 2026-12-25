@@ -126,6 +126,7 @@ namespace scene_editor
         void Reset();
         void Look(float deltaX, float deltaY);
         void Move(float forward, float right, float up, float deltaTime);
+        void Zoom(float distance);
         void AdjustSpeed(float delta);
 
     private:
@@ -155,6 +156,7 @@ namespace scene_editor
         Snapshot Capture() const;
         void Restore(const Snapshot& snapshot);
         bool Matches(const Snapshot& snapshot) const;
+        bool SameContent(const Scene& saved) const;
 
         const std::vector<SceneObject>& Objects() const;
         SceneObject* Find(std::uint64_t id);
@@ -167,6 +169,8 @@ namespace scene_editor
         const PointLight& Light() const;
 
     private:
+        bool SameObjects(const std::vector<SceneObject>& saved) const;
+
         std::vector<SceneObject> objects_;
         PointLight light_;
         std::uint64_t selectedId_ = 0;

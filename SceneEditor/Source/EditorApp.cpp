@@ -36,8 +36,10 @@ namespace scene_editor
         constexpr char kScene[] = "Scene";
         constexpr char kViewport[] = "Viewport";
         constexpr char kInspector[] = "Inspector";
+        constexpr char kNewScenePopup[] = "New scene?";
         constexpr char kDeletePopup[] = "Delete object?";
         constexpr std::size_t kHistoryLimit = 50;
+        constexpr float kZoomDistance = 0.5f;
 
         void SetupStyle()
         {
@@ -227,12 +229,13 @@ namespace scene_editor
         ImGui::PopStyleVar();
 
         DrawToolbar();
+        DrawNewScenePopup();
         const ImGuiID dockId = ImGui::GetID("EditorDockSpaceId");
         auto size = ImGui::GetContentRegionAvail();
         size.y -= ImGui::GetTextLineHeightWithSpacing();
         SetupDock(dockId, size);
         ImGui::DockSpace(dockId, size);
-        ImGui::TextDisabled("RMB  Look     WASD  Fly     Q / E  Down / Up     Wheel  Speed  %.2f", camera_.Speed());
+        ImGui::TextDisabled("RMB  Look     WASD  Fly     Q / E  Down / Up     Wheel  Zoom     RMB + Wheel  Speed  %.2f", camera_.Speed());
         ImGui::SameLine(0, 30);
         ImGui::TextUnformatted(status_.c_str());
         if (ImGui::IsItemHovered())
@@ -298,6 +301,11 @@ namespace scene_editor
         ImGui::EndDisabled();
         ImGui::SameLine(0, 12);
 
+        if (ImGui::Button("New Scene"))
+        {
+            AskNewScene();
+        }
+        ImGui::SameLine();
         if (ImGui::Button("Open YAML"))
         {
             SceneFile(false);
@@ -537,7 +545,14 @@ namespace scene_editor
 
         if (io.MouseWheel != 0.0f)
         {
-            camera_.AdjustSpeed(io.MouseWheel);
+            if (flying_)
+            {
+                camera_.AdjustSpeed(io.MouseWheel);
+            }
+            else
+            {
+                camera_.Zoom(io.MouseWheel * kZoomDistance);
+            }
         }
         if (!flying_ && ImGui::IsMouseDown(ImGuiMouseButton_Middle))
         {
@@ -569,10 +584,34 @@ namespace scene_editor
         status_ = std::string("Added ") + ObjectTypeName(type);
     }
 
+    void EditorApp::NewScene()
+    {
+        scene_ = Scene{};
+        camera_ = Camera{};
+        scenePath_ = kDefaultScene;
+        ClearHistory();
+        flying_ = false;
+        glfwSetInputMode(window_, GLFW_CURSOR, GLFW_CURSOR_NORMAL);
+        MarkSaved();
+        status_ = "New scene";
+    }
+
+    void EditorApp::AskNewScene()
+    {
+        if (!IsDirty())
+        {
+            NewScene();
+            return;
+        }
+
+        ImGui::OpenPopup(kNewScenePopup);
+    }
+
     void EditorApp::HandleShortcuts()
     {
         const auto& io = ImGui::GetIO();
-        if (io.WantTextInput || ImGui::IsAnyItemActive() || ImGui::IsPopupOpen(kDeletePopup))
+        if (io.WantTextInput || ImGui::IsAnyItemActive()
+            || ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup))
         {
             return;
         }
@@ -636,6 +675,34 @@ namespace scene_editor
         if (ImGui::Button("Cancel", {100, 0}))
         {
             deleteId_ = 0;
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::EndPopup();
+    }
+
+    void EditorApp::DrawNewScenePopup()
+    {
+        if (!ImGui::BeginPopupModal(kNewScenePopup, nullptr, ImGuiWindowFlags_AlwaysAutoResize))
+        {
+            return;
+        }
+
+        ImGui::TextUnformatted("Save changes before creating a new scene?");
+        ImGui::Separator();
+        const ImVec2 buttonSize{100, 0};
+        const bool saved = ImGui::Button("Save", buttonSize) && SceneFile(true);
+        ImGui::SetItemDefaultFocus();
+        ImGui::SameLine();
+        const bool discard = ImGui::Button("Discard", buttonSize);
+        ImGui::SameLine();
+        const bool cancel = ImGui::Button("Cancel", buttonSize);
+
+        if (saved || discard)
+        {
+            NewScene();
+        }
+        if (saved || discard || cancel)
+        {
             ImGui::CloseCurrentPopup();
         }
         ImGui::EndPopup();
@@ -747,6 +814,8 @@ namespace scene_editor
 
     void EditorApp::ClearHistory()
     {
+        deleteId_ = 0;
+        gizmoEditing_ = false;
         edit_.reset();
         undo_.clear();
         redo_.clear();
@@ -767,7 +836,7 @@ namespace scene_editor
         }
     }
 
-    void EditorApp::SceneFile(bool save)
+    bool EditorApp::SceneFile(bool save)
     {
         wchar_t buffer[1024]{};
         const auto& initial = scenePath_.native();
@@ -792,7 +861,7 @@ namespace scene_editor
             {
                 status_ = "File dialog error " + std::to_string(code);
             }
-            return;
+            return false;
         }
 
         const std::filesystem::path path(buffer);
@@ -801,18 +870,35 @@ namespace scene_editor
         if (!ok)
         {
             status_ = (save ? "Save failed - " : "Load failed - ") + error;
-            return;
+            return false;
         }
 
         scenePath_ = path;
         if (!save)
         {
             ClearHistory();
-            deleteId_ = 0;
-            gizmoEditing_ = false;
         }
+        MarkSaved();
         const auto name = path.filename().u8string();
         status_ = save ? "Saved " : "Loaded ";
         status_ += reinterpret_cast<const char*>(name.c_str());
+        return true;
+    }
+
+    bool EditorApp::IsDirty() const
+    {
+        // The YAML camera excludes navigation speed.
+        return camera_.Position() != savedCamera_.Position()
+            || camera_.Target() != savedCamera_.Target()
+            || camera_.Up() != savedCamera_.Up()
+            || camera_.Resolution() != savedCamera_.Resolution()
+            || camera_.Fov() != savedCamera_.Fov()
+            || !scene_.SameContent(savedScene_);
+    }
+
+    void EditorApp::MarkSaved()
+    {
+        savedScene_ = scene_;
+        savedCamera_ = camera_;
     }
 }
