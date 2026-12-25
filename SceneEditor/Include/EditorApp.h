@@ -26,6 +26,14 @@ namespace scene_editor
         void Shutdown();
 
     private:
+        enum class PendingAction
+        {
+            None,
+            NewScene,
+            OpenScene,
+            CloseApp
+        };
+
         void DrawUi();
         void SetupDock(ImGuiID dockId, const ImVec2& size);
         void DrawToolbar();
@@ -37,13 +45,19 @@ namespace scene_editor
         void DrawGizmo(const ImVec2& origin, const ImVec2& size);
         void HandleViewportInput(bool hovered, const ImVec2& origin, const ImVec2& size);
         void HandleShortcuts();
-        void DrawNewScenePopup();
+        void DrawUnsavedPopup();
         void DrawDeletePopup();
         void AddObject(ObjectType type);
         glm::vec3 NextColor();
         bool SceneFile(bool save);
+        bool SaveScene();
+        bool SavePath(const std::filesystem::path& path);
         void NewScene();
         void AskNewScene();
+        void AskOpenScene();
+        void AskClose();
+        void AskUnsaved(PendingAction action);
+        void FinishPending(PendingAction action);
         void AskDelete();
         void DeletePending();
         void BeginEdit();
@@ -68,7 +82,11 @@ namespace scene_editor
         ImGuizmo::MODE gizmoMode_ = ImGuizmo::LOCAL;
         std::filesystem::path scenePath_ = kDefaultScene;
         std::string status_;
+        PendingAction pendingAction_ = PendingAction::None;
         bool randomColor_ = false;
+        bool scenePathLinked_ = false;
+        bool closeRequested_ = false;
+        bool titleDirty_ = false;
         std::size_t palette_ = 0;
         std::vector<ImU32> remainingColors_;
         ImU32 lastColor_ = 0;

@@ -29,6 +29,7 @@ namespace scene_editor
         constexpr int kWindowWidth = 1280;
         constexpr int kWindowHeight = 720;
         constexpr char kWindowTitle[] = "Ray Tracer Scene Editor";
+        constexpr char kDirtyWindowTitle[] = "* Ray Tracer Scene Editor";
         constexpr float kMinViewportSize = 2.0f;
         constexpr float kDragStep = 0.05f;
         constexpr float kFineStep = 0.01f;
@@ -40,7 +41,7 @@ namespace scene_editor
         constexpr char kViewport[] = "Viewport";
         constexpr char kRayTraceViewport[] = "Ray Trace";
         constexpr char kInspector[] = "Inspector";
-        constexpr char kNewScenePopup[] = "New scene?";
+        constexpr char kUnsavedPopup[] = "Unsaved changes";
         constexpr char kDeletePopup[] = "Delete object?";
         constexpr std::size_t kHistoryLimit = 50;
         constexpr float kZoomDistance = 0.5f;
@@ -209,6 +210,12 @@ namespace scene_editor
             ImGui::NewFrame();
             ImGuizmo::BeginFrame();
 
+            if (glfwWindowShouldClose(window_))
+            {
+                glfwSetWindowShouldClose(window_, GLFW_FALSE);
+                closeRequested_ = true;
+            }
+
             DrawUi();
 
             ImGui::Render();
@@ -253,6 +260,13 @@ namespace scene_editor
     {
         HandleShortcuts();
 
+        const bool dirty = IsDirty();
+        if (dirty != titleDirty_)
+        {
+            glfwSetWindowTitle(window_, dirty ? kDirtyWindowTitle : kWindowTitle);
+            titleDirty_ = dirty;
+        }
+
         // A drag can finish outside the viewport or while its tab is hidden.
         if (flying_ && !ImGui::IsMouseDown(ImGuiMouseButton_Right))
         {
@@ -274,8 +288,14 @@ namespace scene_editor
         ImGui::Begin("EditorDockSpace", nullptr, hostFlags);
         ImGui::PopStyleVar();
 
+        if (closeRequested_)
+        {
+            closeRequested_ = false;
+            AskClose();
+        }
+
         DrawToolbar();
-        DrawNewScenePopup();
+        DrawUnsavedPopup();
         const ImGuiID dockId = ImGui::GetID("EditorDockSpaceId");
         auto size = ImGui::GetContentRegionAvail();
         size.y -= ImGui::GetTextLineHeightWithSpacing();
@@ -352,17 +372,29 @@ namespace scene_editor
         ImGui::EndDisabled();
         ImGui::SameLine(0, 12);
 
+        if (IsDirty())
+        {
+            ImGui::TextColored({1.0f, 0.75f, 0.25f, 1.0f}, "*");
+            ImGui::SetItemTooltip("Unsaved changes");
+            ImGui::SameLine();
+        }
+
         if (ImGui::Button("New Scene"))
         {
             AskNewScene();
         }
         ImGui::SameLine();
-        if (ImGui::Button("Open YAML"))
+        if (ImGui::Button("Open Scene"))
         {
-            SceneFile(false);
+            AskOpenScene();
         }
         ImGui::SameLine();
-        if (ImGui::Button("Save YAML"))
+        if (ImGui::Button("Save"))
+        {
+            SaveScene();
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Save As"))
         {
             SceneFile(true);
         }
@@ -732,6 +764,7 @@ namespace scene_editor
         scene_ = Scene{};
         camera_ = Camera{};
         scenePath_ = kDefaultScene;
+        scenePathLinked_ = false;
         ClearHistory();
         flying_ = false;
         glfwSetInputMode(window_, GLFW_CURSOR, GLFW_CURSOR_NORMAL);
@@ -741,13 +774,58 @@ namespace scene_editor
 
     void EditorApp::AskNewScene()
     {
-        if (!IsDirty())
+        AskUnsaved(PendingAction::NewScene);
+    }
+
+    void EditorApp::AskOpenScene()
+    {
+        AskUnsaved(PendingAction::OpenScene);
+    }
+
+    void EditorApp::AskClose()
+    {
+        if (pendingAction_ != PendingAction::None)
         {
-            NewScene();
             return;
         }
 
-        ImGui::OpenPopup(kNewScenePopup);
+        if (!IsDirty())
+        {
+            glfwSetWindowShouldClose(window_, GLFW_TRUE);
+            return;
+        }
+
+        AskUnsaved(PendingAction::CloseApp);
+    }
+
+    void EditorApp::AskUnsaved(PendingAction action)
+    {
+        if (!IsDirty())
+        {
+            FinishPending(action);
+            return;
+        }
+
+        pendingAction_ = action;
+        ImGui::OpenPopup(kUnsavedPopup);
+    }
+
+    void EditorApp::FinishPending(PendingAction action)
+    {
+        switch (action)
+        {
+        case PendingAction::NewScene:
+            NewScene();
+            break;
+        case PendingAction::OpenScene:
+            SceneFile(false);
+            break;
+        case PendingAction::CloseApp:
+            glfwSetWindowShouldClose(window_, GLFW_TRUE);
+            break;
+        case PendingAction::None:
+            break;
+        }
     }
 
     void EditorApp::HandleShortcuts()
@@ -759,6 +837,16 @@ namespace scene_editor
             return;
         }
 
+        if (io.KeyCtrl && io.KeyShift && ImGui::IsKeyPressed(ImGuiKey_S, false))
+        {
+            SceneFile(true);
+            return;
+        }
+        if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_S, false))
+        {
+            SaveScene();
+            return;
+        }
         if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_Z, false))
         {
             Undo();
@@ -823,32 +911,50 @@ namespace scene_editor
         ImGui::EndPopup();
     }
 
-    void EditorApp::DrawNewScenePopup()
+    void EditorApp::DrawUnsavedPopup()
     {
-        if (!ImGui::BeginPopupModal(kNewScenePopup, nullptr, ImGuiWindowFlags_AlwaysAutoResize))
+        if (!ImGui::BeginPopupModal(kUnsavedPopup, nullptr, ImGuiWindowFlags_AlwaysAutoResize))
         {
             return;
         }
 
-        ImGui::TextUnformatted("Save changes before creating a new scene?");
+        switch (pendingAction_)
+        {
+        case PendingAction::NewScene:
+            ImGui::TextUnformatted("Save changes before creating a new scene?");
+            break;
+        case PendingAction::OpenScene:
+            ImGui::TextUnformatted("Save changes before opening another scene?");
+            break;
+        case PendingAction::CloseApp:
+            ImGui::TextUnformatted("Save changes before closing the editor?");
+            break;
+        case PendingAction::None:
+            break;
+        }
         ImGui::Separator();
         const ImVec2 buttonSize{100, 0};
-        const bool saved = ImGui::Button("Save", buttonSize) && SceneFile(true);
+        const bool saveClicked = ImGui::Button("Save", buttonSize);
         ImGui::SetItemDefaultFocus();
         ImGui::SameLine();
         const bool discard = ImGui::Button("Discard", buttonSize);
         ImGui::SameLine();
         const bool cancel = ImGui::Button("Cancel", buttonSize);
 
-        if (saved || discard)
+        const auto action = pendingAction_;
+        const bool saved = saveClicked && SaveScene();
+        const bool proceed = saved || discard;
+        if (proceed || cancel)
         {
-            NewScene();
-        }
-        if (saved || discard || cancel)
-        {
+            pendingAction_ = PendingAction::None;
             ImGui::CloseCurrentPopup();
         }
+
         ImGui::EndPopup();
+        if (proceed)
+        {
+            FinishPending(action);
+        }
     }
 
     void EditorApp::AskDelete()
@@ -1008,22 +1114,52 @@ namespace scene_editor
         }
 
         const std::filesystem::path path(buffer);
-        std::string error;
-        const bool ok = save ? SceneYaml::Save(path, scene_, camera_, error) : SceneYaml::Load(path, scene_, camera_, error);
-        if (!ok)
+        if (save)
         {
-            status_ = (save ? "Save failed - " : "Load failed - ") + error;
+            return SavePath(path);
+        }
+
+        std::string error;
+        if (!SceneYaml::Load(path, scene_, camera_, error))
+        {
+            status_ = "Load failed - " + error;
             return false;
         }
 
         scenePath_ = path;
-        if (!save)
-        {
-            ClearHistory();
-        }
+        scenePathLinked_ = true;
+        ClearHistory();
         MarkSaved();
         const auto name = path.filename().u8string();
-        status_ = save ? "Saved " : "Loaded ";
+        status_ = "Loaded ";
+        status_ += reinterpret_cast<const char*>(name.c_str());
+        return true;
+    }
+
+    bool EditorApp::SaveScene()
+    {
+        if (!scenePathLinked_)
+        {
+            return SceneFile(true);
+        }
+
+        return SavePath(scenePath_);
+    }
+
+    bool EditorApp::SavePath(const std::filesystem::path& path)
+    {
+        std::string error;
+        if (!SceneYaml::Save(path, scene_, camera_, error))
+        {
+            status_ = "Save failed - " + error;
+            return false;
+        }
+
+        scenePath_ = path;
+        scenePathLinked_ = true;
+        MarkSaved();
+        const auto name = path.filename().u8string();
+        status_ = "Saved ";
         status_ += reinterpret_cast<const char*>(name.c_str());
         return true;
     }

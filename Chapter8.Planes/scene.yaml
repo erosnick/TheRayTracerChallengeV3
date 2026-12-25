@@ -3,26 +3,13 @@ camera:
   horizontal_size: 1280
   vertical_size: 720
   field_of_view: 0.959931076
-  from: [0.53321898, 3.63073921, 7.98055363]
-  to: [0.12544556, 0.959875226, -0.125008628]
+  from: [1.74866438, 6.30258608, 14.6651688]
+  to: [0.579187393, 2.78170228, 6.96870232]
   up: [0, 1, 0]
 light:
   position: [-6, 9, 6]
   intensity: [1, 1, 1]
 objects:
-  - type: sphere
-    color: [0.75, 0.319999993, 0.180000007]
-    ambient: 0.100000001
-    diffuse: 0.899999976
-    specular: 0.899999976
-    shininess: 200
-    reflective: 0
-    transparency: 0
-    refractiveIndex: 1
-    radius: 1
-    transform:
-      - translate: [0, 0.869743824, 0]
-      - scale: [1, 1, 1]
   - type: plane
     color: [0.449999988, 0.550000012, 0.649999976]
     ambient: 0.100000001
@@ -37,7 +24,7 @@ objects:
       - translate: [0, 0, 0]
       - scale: [1, 1, 1]
   - type: sphere
-    color: [0.851251781, 0.638779581, 0.176774338]
+    color: [0.875137687, 0.280124396, 0.238828003]
     ambient: 0.100000001
     diffuse: 0.899999976
     specular: 0.899999976
@@ -47,5 +34,31 @@ objects:
     refractiveIndex: 1
     radius: 1
     transform:
-      - translate: [0.256467402, 0.536516607, 2.85038209]
-      - scale: [0.570000052, 0.570000052, 0.570000052]
+      - translate: [0, 1.06693411, 0]
+      - scale: [1, 1, 1]
+  - type: sphere
+    color: [0.781750798, 0.297652662, 0.476177275]
+    ambient: 0.100000001
+    diffuse: 0.899999976
+    specular: 0.899999976
+    shininess: 200
+    reflective: 0
+    transparency: 0
+    refractiveIndex: 1
+    radius: 1
+    transform:
+      - translate: [1.9520539, 0.764531732, 2.93386078]
+      - scale: [1, 1, 1]
+  - type: sphere
+    color: [0.409825772, 0.32972905, 0.77422744]
+    ambient: 0.100000001
+    diffuse: 0.899999976
+    specular: 0.899999976
+    shininess: 200
+    reflective: 0
+    transparency: 0
+    refractiveIndex: 1
+    radius: 1
+    transform:
+      - translate: [-1.10294783, 0.832240283, 4.00017977]
+      - scale: [1, 1, 1]
