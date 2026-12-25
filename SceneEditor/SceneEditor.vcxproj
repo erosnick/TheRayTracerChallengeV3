@@ -51,6 +51,7 @@
     <ClCompile Include="Source/SceneTypes.cpp" />
     <ClCompile Include="Source/SceneYaml.cpp" />
     <ClCompile Include="Source/Renderer.cpp" />
+    <ClCompile Include="Source/ComputeRenderer.cpp" />
     <ClCompile Include="..\ThirdParty\Generated/glad/src/gl.c" />
     <ClCompile Include="..\ThirdParty/imgui/imgui.cpp" />
     <ClCompile Include="..\ThirdParty/imgui/imgui_draw.cpp" />
@@ -117,6 +118,7 @@
     <ClInclude Include="Include/SceneTypes.h" />
     <ClInclude Include="Include/SceneYaml.h" />
     <ClInclude Include="Include/Renderer.h" />
+    <ClInclude Include="Include/ComputeRenderer.h" />
     <ClInclude Include="Include/EditorApp.h" />
     <ClInclude Include="..\ThirdParty\Generated/glad/include/glad/gl.h" />
     <ClInclude Include="..\ThirdParty\Generated/glad/include/KHR/khrplatform.h" />

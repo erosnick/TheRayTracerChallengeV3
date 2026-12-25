@@ -38,6 +38,7 @@ namespace scene_editor
         constexpr auto kScaleTool = ImGuizmo::SCALEU;
         constexpr char kScene[] = "Scene";
         constexpr char kViewport[] = "Viewport";
+        constexpr char kRayTraceViewport[] = "Ray Trace";
         constexpr char kInspector[] = "Inspector";
         constexpr char kNewScenePopup[] = "New scene?";
         constexpr char kDeletePopup[] = "Delete object?";
@@ -184,7 +185,7 @@ namespace scene_editor
             return false;
         }
 
-        if (!renderer_.Init(error))
+        if (!renderer_.Init(error) || !computeRenderer_.Init(error))
         {
             Shutdown();
             return false;
@@ -229,6 +230,7 @@ namespace scene_editor
         if (ImGui::GetCurrentContext())
         {
             renderer_.Shutdown();
+            computeRenderer_.Shutdown();
             if (ImGui::GetIO().BackendRendererUserData)
             {
                 ImGui_ImplOpenGL3_Shutdown();
@@ -290,6 +292,7 @@ namespace scene_editor
 
         DrawScenePanel();
         DrawViewport();
+        DrawRayTraceViewport();
         if (ImGuizmo::IsUsingAny() && !ImGui::IsMouseDown(ImGuiMouseButton_Left))
         {
             ImGuizmo::Enable(false);
@@ -323,7 +326,11 @@ namespace scene_editor
             inspectorWidth / (size.x - sceneWidth), nullptr, &center);
         ImGui::DockBuilderDockWindow(kScene, left);
         ImGui::DockBuilderDockWindow(kInspector, right);
-        ImGui::DockBuilderDockWindow(kViewport, center);
+        ImGuiID rayTrace = 0;
+        ImGuiID viewport = 0;
+        ImGui::DockBuilderSplitNode(center, ImGuiDir_Right, 0.5f, &rayTrace, &viewport);
+        ImGui::DockBuilderDockWindow(kViewport, viewport);
+        ImGui::DockBuilderDockWindow(kRayTraceViewport, rayTrace);
         ImGui::DockBuilderFinish(dockId);
         dockReady_ = true;
     }
@@ -492,6 +499,34 @@ namespace scene_editor
         DrawGizmo(origin, size);
         HandleViewportInput(hovered, origin, size);
         renderer_.Render(scene_, camera_);
+        ImGui::End();
+    }
+
+    void EditorApp::DrawRayTraceViewport()
+    {
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
+        const bool visible = ImGui::Begin(kRayTraceViewport,
+            nullptr, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+        ImGui::PopStyleVar();
+        const ImVec2 size = ImGui::GetContentRegionAvail();
+        if (!visible || size.x < kMinViewportSize || size.y < kMinViewportSize)
+        {
+            ImGui::End();
+            return;
+        }
+
+        const auto& io = ImGui::GetIO();
+        computeRenderer_.Resize(static_cast<int>(size.x * io.DisplayFramebufferScale.x),
+                                static_cast<int>(size.y * io.DisplayFramebufferScale.y));
+        if (!computeRenderer_.Texture())
+        {
+            ImGui::TextUnformatted("Compute output unavailable");
+            ImGui::End();
+            return;
+        }
+
+        computeRenderer_.Render(scene_, camera_);
+        ImGui::Image(static_cast<ImTextureID>(computeRenderer_.Texture()), size, {0, 1}, {1, 0});
         ImGui::End();
     }
 

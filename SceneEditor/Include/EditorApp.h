@@ -12,6 +12,7 @@
 #include <imgui.h>
 #include <ImGuizmo.h>
 
+#include "ComputeRenderer.h"
 #include "Renderer.h"
 #include "SceneTypes.h"
 
@@ -31,6 +32,7 @@ namespace scene_editor
         void DrawPalette();
         void DrawScenePanel();
         void DrawViewport();
+        void DrawRayTraceViewport();
         void DrawInspector();
         void DrawGizmo(const ImVec2& origin, const ImVec2& size);
         void HandleViewportInput(bool hovered, const ImVec2& origin, const ImVec2& size);
@@ -61,6 +63,7 @@ namespace scene_editor
         Camera camera_;
         Camera savedCamera_;
         Renderer renderer_;
+        ComputeRenderer computeRenderer_;
         ImGuizmo::OPERATION gizmoOperation_ = ImGuizmo::TRANSLATE;
         ImGuizmo::MODE gizmoMode_ = ImGuizmo::LOCAL;
         std::filesystem::path scenePath_ = kDefaultScene;

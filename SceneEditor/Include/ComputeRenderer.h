@@ -1,0 +1,53 @@
+#pragma once
+
+#include <string>
+#include <vector>
+
+#include <glad/gl.h>
+#include <glm/mat4x4.hpp>
+#include <glm/vec4.hpp>
+
+#include "SceneTypes.h"
+
+namespace scene_editor
+{
+    class ComputeRenderer
+    {
+    public:
+        bool Init(std::string& error);
+        void Shutdown();
+        void Resize(int width, int height);
+        void Render(const Scene& scene, const Camera& camera);
+        GLuint Texture() const;
+
+    private:
+        struct alignas(16) GpuObject
+        {
+            glm::mat4 inverseModel;
+            glm::mat4 normalModel;
+            glm::vec4 color;
+            glm::vec4 material;
+            glm::ivec4 type;
+        };
+
+        bool CreateProgram(std::string& error);
+        bool Compile(GLuint shader, std::string& error);
+
+        GLuint program_ = 0;
+        GLuint objectBuffer_ = 0;
+        GLuint output_ = 0;
+        GLint resolutionLocation_ = -1;
+        GLint cameraLocation_ = -1;
+        GLint forwardLocation_ = -1;
+        GLint rightLocation_ = -1;
+        GLint upLocation_ = -1;
+        GLint halfWidthLocation_ = -1;
+        GLint halfHeightLocation_ = -1;
+        GLint lightLocation_ = -1;
+        GLint intensityLocation_ = -1;
+        GLint objectCountLocation_ = -1;
+        GLint workGroupSize_[3] = {1, 1, 1};
+        int width_ = 0;
+        int height_ = 0;
+    };
+}
