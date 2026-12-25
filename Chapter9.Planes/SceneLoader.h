@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../Chapter8.Shadows/ShadowWorld.h"
 #include "../Chapter7.MakingAScene/Camera.h"
 
 #include <filesystem>
@@ -10,7 +11,7 @@ namespace raytracer
 struct LoadedScene
 {
     std::unique_ptr<Camera> camera;
-    World world;
+    ShadowWorld world;
 };
 
 LoadedScene loadScene(const std::filesystem::path& path);

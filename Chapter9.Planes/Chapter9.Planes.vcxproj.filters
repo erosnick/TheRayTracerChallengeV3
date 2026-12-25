@@ -39,6 +39,9 @@
     <ClCompile Include="..\Chapter7.MakingAScene\World.cpp">
       <Filter>源文件</Filter>
     </ClCompile>
+    <ClCompile Include="..\Chapter8.Shadows\ShadowWorld.cpp">
+      <Filter>源文件</Filter>
+    </ClCompile>
     <ClCompile Include="$(Catch2Dir)\extras\catch_amalgamated.cpp">
       <Filter>源文件</Filter>
     </ClCompile>
@@ -66,6 +69,9 @@
       <Filter>头文件</Filter>
     </ClInclude>
     <ClInclude Include="..\Chapter7.MakingAScene\World.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
+    <ClInclude Include="..\Chapter8.Shadows\ShadowWorld.h">
       <Filter>头文件</Filter>
     </ClInclude>
   </ItemGroup>

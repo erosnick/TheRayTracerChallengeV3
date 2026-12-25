@@ -30,21 +30,6 @@ Intersections World::intersect(const Ray& ray) const
     return result;
 }
 
-bool World::isShadowed(const Tuple& point) const
-{
-    if (!light_)
-    {
-        return false;
-    }
-
-    const Tuple toLight = light_->position() - point;
-    const double distance = magnitude(toLight);
-    const Ray ray(point, toLight / distance);
-    const auto shadowHit = hit(intersect(ray));
-
-    return shadowHit && shadowHit->t() < distance;
-}
-
 Color World::shadeHit(const HitComputations& computations, int remaining) const
 {
     if (!light_)
@@ -52,10 +37,9 @@ Color World::shadeHit(const HitComputations& computations, int remaining) const
         return black;
     }
 
-    const bool shadowed = isShadowed(computations.overPoint());
     const Color surface = lighting(computations.object().material(), *light_,
                                    computations.overPoint(), computations.eye(),
-                                   computations.normal(), shadowed);
+                                   computations.normal(), false);
     const Color reflected = reflectedColor(computations, remaining);
     const Color refracted = refractedColor(computations, remaining);
     const Material& material = computations.object().material();

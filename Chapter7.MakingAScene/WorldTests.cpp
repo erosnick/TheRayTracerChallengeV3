@@ -106,39 +106,6 @@ SCENARIO("The color with an intersection behind the ray")
                object(world, 1).material().color());
 }
 
-SCENARIO("There is no shadow when nothing is collinear with point and light")
-{
-    CHECK_FALSE(defaultWorld().isShadowed(point(0, 10, 0)));
-}
-
-SCENARIO("The shadow when an object is between the point and the light")
-{
-    CHECK(defaultWorld().isShadowed(point(10, -10, 10)));
-}
-
-SCENARIO("There is no shadow when an object is behind the light")
-{
-    CHECK_FALSE(defaultWorld().isShadowed(point(-20, 20, -20)));
-}
-
-SCENARIO("There is no shadow when an object is behind the point")
-{
-    CHECK_FALSE(defaultWorld().isShadowed(point(-2, 2, -2)));
-}
-
-SCENARIO("shade_hit() is given an intersection in shadow")
-{
-    World world;
-    world.setLight(pointLight(point(0, 0, -10), Color(1, 1, 1)));
-    world.addObject(Sphere{});
-    Sphere second;
-    second.setTransform(translation(0, 0, 10));
-    world.addObject(std::move(second));
-    closeColor(world.shadeHit(makeComps({{4, *world.objects()[1]}}, 0,
-                                               Ray(point(0, 0, 5), vector(0, 0, 1)))),
-               Color(0.1, 0.1, 0.1));
-}
-
 SCENARIO("The reflected color for a nonreflective material")
 {
     World world = defaultWorld();
@@ -253,7 +220,7 @@ SCENARIO("shade_hit() with a transparent material")
     world.addObject(std::move(ball));
     const Intersections xs{{std::numbers::sqrt2, *world.objects()[2]}};
     closeColor(world.shadeHit(HitComputations(xs, 0, Ray(point(0, 0, -3), vector(0, -diagonal, diagonal))), 5),
-               Color(0.93642, 0.68642, 0.68642));
+               Color(1.31451, 0.68642, 0.68642));
 }
 
 SCENARIO("shade_hit() with a reflective, transparent material")
@@ -272,5 +239,5 @@ SCENARIO("shade_hit() with a reflective, transparent material")
     world.addObject(std::move(ball));
     const Intersections xs{{std::numbers::sqrt2, *world.objects()[2]}};
     closeColor(world.shadeHit(HitComputations(xs, 0, Ray(point(0, 0, -3), vector(0, -diagonal, diagonal))), 5),
-               Color(0.93391, 0.69643, 0.69243));
+               Color(1.29609, 0.69643, 0.69243));
 }

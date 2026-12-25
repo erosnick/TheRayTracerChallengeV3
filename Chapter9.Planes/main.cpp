@@ -32,7 +32,7 @@ void printProgress(std::size_t completedRows, std::size_t totalRows,
 
 using namespace raytracer;
 
-void render(const Camera& camera, const World& world, bool multithreaded)
+void render(const Camera& camera, const ShadowWorld& world, bool multithreaded)
 {
     Canvas canvas(camera.horizontalSize(), camera.verticalSize());
     const auto start = std::chrono::steady_clock::now();

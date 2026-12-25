@@ -27,7 +27,6 @@ public:
     const std::vector<std::shared_ptr<Shape>>& objects() const { return objects_; }
 
     Intersections intersect(const Ray& ray) const;
-    bool isShadowed(const Tuple& point) const;
     Color shadeHit(const HitComputations& computations, int remaining = 5) const;
     Color colorAt(const Ray& ray, int remaining = 5) const;
     Color reflectedColor(const HitComputations& computations, int remaining = 5) const;
