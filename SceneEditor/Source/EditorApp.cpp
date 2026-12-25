@@ -1,5 +1,7 @@
 #include <algorithm>
+#include <array>
 #include <cstdint>
+#include <random>
 #include <string>
 #include <utility>
 
@@ -13,6 +15,7 @@
 #define GLFW_EXPOSE_NATIVE_WIN32
 #include <GLFW/glfw3native.h>
 #include <glad/gl.h>
+#include <glm/exponential.hpp>
 #include <imgui_impl_glfw.h>
 #include <imgui_impl_opengl3.h>
 #include <imgui_internal.h>
@@ -40,6 +43,47 @@ namespace scene_editor
         constexpr char kDeletePopup[] = "Delete object?";
         constexpr std::size_t kHistoryLimit = 50;
         constexpr float kZoomDistance = 0.5f;
+
+        struct Palette
+        {
+            const char* name;
+            std::array<ImU32, 8> colors;
+        };
+
+        constexpr ImU32 Rgb(int red, int green, int blue)
+        {
+            return IM_COL32(red, green, blue, 255);
+        }
+
+        constexpr Palette kPalettes[] = {
+            {"Soft", {
+                Rgb(240, 143, 133), Rgb(243, 180, 115), Rgb(237, 208, 116), Rgb(163, 206, 138),
+                Rgb(99, 196, 179), Rgb(120, 182, 230), Rgb(170, 154, 227), Rgb(228, 147, 182)
+            }},
+            {"Cool", {
+                Rgb(135, 200, 172), Rgb(97, 186, 186), Rgb(115, 198, 219), Rgb(120, 170, 220),
+                Rgb(137, 146, 205), Rgb(169, 160, 207), Rgb(184, 182, 209), Rgb(166, 187, 201)
+            }},
+            {"Vivid", {
+                Rgb(243, 94, 103), Rgb(255, 145, 60), Rgb(247, 197, 52), Rgb(144, 200, 76),
+                Rgb(32, 186, 158), Rgb(66, 143, 238), Rgb(154, 105, 223), Rgb(236, 100, 160)
+            }}
+        };
+
+        void DrawSwatches(const Palette& palette)
+        {
+            constexpr float firstCenter = 58.0f;
+            constexpr float pitch = 11.0f;
+            constexpr float radius = 4.5f;
+            float x = ImGui::GetItemRectMin().x + firstCenter;
+            const float y = ImGui::GetItemRectMin().y + ImGui::GetItemRectSize().y * 0.5f;
+            auto* draw = ImGui::GetWindowDrawList();
+            for (const auto color : palette.colors)
+            {
+                draw->AddCircleFilled({x, y}, radius, ImGui::GetColorU32(color));
+                x += pitch;
+            }
+        }
 
         void SetupStyle()
         {
@@ -328,7 +372,17 @@ namespace scene_editor
             AddObject(ObjectType::Plane);
         }
 
-        ImGui::SameLine(0, gap);
+        ImGui::SameLine();
+        DrawPalette();
+
+        // Wrap the gizmo controls together on narrow windows.
+        constexpr float gizmoWidth = 375.0f;
+        const float rightEdge = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x;
+        if (rightEdge - ImGui::GetItemRectMax().x >= gap + gizmoWidth)
+        {
+            ImGui::SameLine(0, gap);
+        }
+        ImGui::AlignTextToFramePadding();
         ImGui::TextDisabled("Gizmo");
         ImGui::BeginDisabled(flying_ || ImGuizmo::IsUsingAny());
         ToolButton("Move", ImGuizmo::TRANSLATE, gizmoOperation_);
@@ -347,6 +401,32 @@ namespace scene_editor
             gizmoMode_ = ImGuizmo::WORLD;
         }
         ImGui::EndDisabled();
+        ImGui::EndDisabled();
+    }
+
+    void EditorApp::DrawPalette()
+    {
+        ImGui::Checkbox("Random Color", &randomColor_);
+        ImGui::SetItemTooltip("Use the palette for new spheres and planes.");
+        ImGui::SameLine();
+        ImGui::BeginDisabled(!randomColor_);
+        constexpr float paletteWidth = 172.0f;
+        ImGui::SetNextItemWidth(paletteWidth);
+        if (ImGui::BeginCombo("##Palette", kPalettes[palette_].name))
+        {
+            for (std::size_t i = 0; i < std::size(kPalettes); ++i)
+            {
+                const auto& palette = kPalettes[i];
+                if (ImGui::Selectable(palette.name, i == palette_) && i != palette_)
+                {
+                    palette_ = i;
+                    remainingColors_.clear();
+                }
+                DrawSwatches(palette);
+            }
+            ImGui::EndCombo();
+        }
+        DrawSwatches(kPalettes[palette_]);
         ImGui::EndDisabled();
     }
 
@@ -580,8 +660,36 @@ namespace scene_editor
 
     void EditorApp::AddObject(ObjectType type)
     {
-        scene_.Add(type);
+        auto& object = scene_.Add(type);
+        if (randomColor_)
+        {
+            object.Color() = NextColor();
+        }
         status_ = std::string("Added ") + ObjectTypeName(type);
+    }
+
+    glm::vec3 EditorApp::NextColor()
+    {
+        if (remainingColors_.empty())
+        {
+            const auto& colors = kPalettes[palette_].colors;
+            remainingColors_.assign(colors.begin(), colors.end());
+            std::shuffle(remainingColors_.begin(), remainingColors_.end(), std::mt19937{std::random_device{}()});
+
+            // Keep consecutive rounds from sharing a boundary color.
+            if (remainingColors_.back() == lastColor_)
+            {
+                std::swap(remainingColors_.front(), remainingColors_.back());
+            }
+        }
+
+        lastColor_ = remainingColors_.back();
+        remainingColors_.pop_back();
+
+        // Undo the viewport gamma correction when assigning the material.
+        constexpr float gamma = 2.2f;
+        const auto color = ImGui::ColorConvertU32ToFloat4(lastColor_);
+        return glm::pow(glm::vec3(color.x, color.y, color.z), glm::vec3(gamma));
     }
 
     void EditorApp::NewScene()

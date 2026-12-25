@@ -28,6 +28,7 @@ namespace scene_editor
         void DrawUi();
         void SetupDock(ImGuiID dockId, const ImVec2& size);
         void DrawToolbar();
+        void DrawPalette();
         void DrawScenePanel();
         void DrawViewport();
         void DrawInspector();
@@ -37,6 +38,7 @@ namespace scene_editor
         void DrawNewScenePopup();
         void DrawDeletePopup();
         void AddObject(ObjectType type);
+        glm::vec3 NextColor();
         bool SceneFile(bool save);
         void NewScene();
         void AskNewScene();
@@ -63,6 +65,11 @@ namespace scene_editor
         ImGuizmo::MODE gizmoMode_ = ImGuizmo::LOCAL;
         std::filesystem::path scenePath_ = kDefaultScene;
         std::string status_;
+        bool randomColor_ = false;
+        std::size_t palette_ = 0;
+        std::vector<ImU32> remainingColors_;
+        ImU32 lastColor_ = 0;
+
         std::vector<Scene::Snapshot> undo_;
         std::vector<Scene::Snapshot> redo_;
         std::optional<Scene::Snapshot> edit_;
