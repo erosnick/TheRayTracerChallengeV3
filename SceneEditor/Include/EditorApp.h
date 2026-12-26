@@ -35,6 +35,7 @@ namespace scene_editor
         };
 
         void DrawUi();
+        void UpdateDpiScale();
         void SetupDock(ImGuiID dockId, const ImVec2& size);
         void DrawToolbar();
         void DrawPalette();
@@ -78,6 +79,7 @@ namespace scene_editor
         Camera savedCamera_;
         Renderer renderer_;
         ComputeRenderer computeRenderer_;
+        ImGuiStyle baseStyle_;
         ImGuizmo::OPERATION gizmoOperation_ = ImGuizmo::TRANSLATE;
         ImGuizmo::MODE gizmoMode_ = ImGuizmo::LOCAL;
         std::filesystem::path scenePath_ = kDefaultScene;
@@ -87,6 +89,7 @@ namespace scene_editor
         bool scenePathLinked_ = false;
         bool closeRequested_ = false;
         bool titleDirty_ = false;
+        float dpiScale_ = 0.0f;
         std::size_t palette_ = 0;
         std::vector<ImU32> remainingColors_;
         ImU32 lastColor_ = 0;

@@ -28,6 +28,7 @@ namespace scene_editor
     {
         constexpr int kWindowWidth = 1280;
         constexpr int kWindowHeight = 720;
+        constexpr float kBaseFontSize = 16.0f;
         constexpr char kWindowTitle[] = "Ray Tracer Scene Editor";
         constexpr char kDirtyWindowTitle[] = "* Ray Tracer Scene Editor";
         constexpr float kMinViewportSize = 2.0f;
@@ -98,7 +99,7 @@ namespace scene_editor
                 if (std::filesystem::exists(font))
                 {
                     const auto utf8 = font.u8string();
-                    io.Fonts->AddFontFromFileTTF(reinterpret_cast<const char*>(utf8.c_str()), 16.0f);
+                    io.Fonts->AddFontFromFileTTF(reinterpret_cast<const char*>(utf8.c_str()), kBaseFontSize);
                 }
             }
             style.WindowPadding = {12, 10};
@@ -176,9 +177,12 @@ namespace scene_editor
         ImGui::CreateContext();
         ImGuiIO& io = ImGui::GetIO();
         io.ConfigFlags |= ImGuiConfigFlags_DockingEnable;
+        io.ConfigDpiScaleFonts = true;
         io.IniFilename = nullptr;
         ImGui::StyleColorsDark();
         SetupStyle();
+        baseStyle_ = ImGui::GetStyle();
+        UpdateDpiScale();
         if (!ImGui_ImplGlfw_InitForOpenGL(window_, true) || !ImGui_ImplOpenGL3_Init("#version 450 core"))
         {
             error = "ImGui OpenGL 后端初始化失败";
@@ -207,6 +211,7 @@ namespace scene_editor
             glfwPollEvents();
             ImGui_ImplOpenGL3_NewFrame();
             ImGui_ImplGlfw_NewFrame();
+            UpdateDpiScale();
             ImGui::NewFrame();
             ImGuizmo::BeginFrame();
 
@@ -326,6 +331,23 @@ namespace scene_editor
 
         DrawInspector();
         DrawDeletePopup();
+    }
+
+    void EditorApp::UpdateDpiScale()
+    {
+        float scaleX = 1.0f;
+        float scaleY = 1.0f;
+        glfwGetWindowContentScale(window_, &scaleX, &scaleY);
+        const float scale = std::max(scaleX, scaleY);
+        if (scale <= 0.0f || scale == dpiScale_)
+        {
+            return;
+        }
+
+        auto& style = ImGui::GetStyle();
+        style = baseStyle_;
+        style.ScaleAllSizes(scale);
+        dpiScale_ = scale;
     }
 
     void EditorApp::SetupDock(ImGuiID dockId, const ImVec2& size)
