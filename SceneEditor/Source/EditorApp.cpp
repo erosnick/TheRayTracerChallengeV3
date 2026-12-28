@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <cstdio>
 #include <random>
 #include <string>
 #include <utility>
@@ -46,6 +47,11 @@ namespace scene_editor
         constexpr char kDeletePopup[] = "Delete object?";
         constexpr std::size_t kHistoryLimit = 50;
         constexpr float kZoomDistance = 0.5f;
+        constexpr char kFpsFormat[] = "%.1f FPS";
+        constexpr float kFpsOverlayMargin = 8.0f;
+        constexpr float kFpsOverlayPadding = 5.0f;
+        constexpr float kFpsOverlayRounding = 4.0f;
+        constexpr ImU32 kFpsOverlayBackground = IM_COL32(0, 0, 0, 160);
 
         struct Palette
         {
@@ -88,6 +94,20 @@ namespace scene_editor
             }
         }
 
+        void DrawFps(const ImVec2& origin)
+        {
+            char label[32]{};
+            std::snprintf(label, std::size(label), kFpsFormat, ImGui::GetIO().Framerate);
+            const ImVec2 textSize = ImGui::CalcTextSize(label);
+            const ImVec2 min{origin.x + kFpsOverlayMargin, origin.y + kFpsOverlayMargin};
+            const ImVec2 max{min.x + textSize.x + kFpsOverlayPadding * 2,
+                             min.y + textSize.y + kFpsOverlayPadding * 2};
+            auto* draw = ImGui::GetWindowDrawList();
+            draw->AddRectFilled(min, max, kFpsOverlayBackground, kFpsOverlayRounding);
+            draw->AddText({min.x + kFpsOverlayPadding, min.y + kFpsOverlayPadding},
+                          ImGui::GetColorU32(ImGuiCol_Text), label);
+        }
+
         void SetupStyle()
         {
             auto& io = ImGui::GetIO();
@@ -99,7 +119,7 @@ namespace scene_editor
                 if (std::filesystem::exists(font))
                 {
                     const auto utf8 = font.u8string();
-                    io.Fonts->AddFontFromFileTTF(reinterpret_cast<const char*>(utf8.c_str()), kBaseFontSize);
+                    io.Fonts->AddFontFromFileTTF(reinterpret_cast<const char*>(utf8.c_str()), 16.0f);
                 }
             }
             style.WindowPadding = {12, 10};
@@ -553,6 +573,7 @@ namespace scene_editor
         DrawGizmo(origin, size);
         HandleViewportInput(hovered, origin, size);
         renderer_.Render(scene_, camera_);
+        DrawFps(origin);
         ImGui::End();
     }
 
@@ -562,6 +583,7 @@ namespace scene_editor
         const bool visible = ImGui::Begin(kRayTraceViewport,
             nullptr, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
         ImGui::PopStyleVar();
+        const ImVec2 origin = ImGui::GetCursorScreenPos();
         const ImVec2 size = ImGui::GetContentRegionAvail();
         if (!visible || size.x < kMinViewportSize || size.y < kMinViewportSize)
         {
@@ -581,6 +603,7 @@ namespace scene_editor
 
         computeRenderer_.Render(scene_, camera_);
         ImGui::Image(static_cast<ImTextureID>(computeRenderer_.Texture()), size, {0, 1}, {1, 0});
+        DrawFps(origin);
         ImGui::End();
     }
 
