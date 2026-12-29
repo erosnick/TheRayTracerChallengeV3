@@ -53,6 +53,9 @@
     </ClCompile>
   </ItemGroup>
   <ItemGroup>
+    <ClInclude Include="Perlin.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
     <ClInclude Include="Patterns.h">
       <Filter>头文件</Filter>
     </ClInclude>

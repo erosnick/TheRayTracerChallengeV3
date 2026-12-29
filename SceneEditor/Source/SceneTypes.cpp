@@ -273,6 +273,7 @@ namespace scene_editor
                 || currentMaterial.Transparency() != savedMaterial.Transparency()
                 || currentMaterial.RefractiveIndex() != savedMaterial.RefractiveIndex()
                 || currentMaterial.Pattern().Enabled() != savedMaterial.Pattern().Enabled()
+                || currentMaterial.Pattern().Noise() != savedMaterial.Pattern().Noise()
                 || currentMaterial.Pattern().Type() != savedMaterial.Pattern().Type()
                 || !Same(currentMaterial.Pattern().A(), savedMaterial.Pattern().A())
                 || !Same(currentMaterial.Pattern().B(), savedMaterial.Pattern().B())

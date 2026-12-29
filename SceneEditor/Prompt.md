@@ -1106,3 +1106,79 @@ extId`。
 - 临时场景代码已还原。
 
 **遗留问题**　未在用户原场景文件中做交互复测。
+
+**用户复测 · 2026-12-29**
+
+> 这次问题解决了
+
+用户确认 Pattern Transform 的 Scale.X 为 2 时，渐变正常重复。
+
+### 36 · 2026-12-29 · Perlin 噪声 Pattern 扰动
+
+> 实现一个经典Perlin噪声，将处理过的点再传给Pattern，添加一个开关控制
+
+**前期分析**　Pattern 采样点在物体变换和 Pattern 变换后进入图案函数。Perlin 应在此处扰动坐标，关闭时保持原采样。两个视口需使用同一置换表和算法。
+
+**实施方案**　每个材质 Pattern 保存独立的 Perlin 开关、强度和频率。默认关闭，默认值为 0.2 和 1.0。支持 Stripe、Gradient、Ring、Checkers，并写入 YAML。平面固定在图案坐标的 Y=0 层，避免微小浮点误差改变棋盘格结果。栅格与 Compute Shader 使用相同的经典 Perlin 置换表。
+
+**实际改动**　新增 Chapter10.Patterns/Perlin.h 和 CPU 噪声、坐标扰动。SceneEditor 增加 Pattern 面板开关及强度、频率控件，YAML 保存和加载。栅格 Fragment Shader、Compute Shader 和 GPU 对齐数据同步接入。
+
+**验证结果**
+
+- Chapter10.Patterns RunTest 通过，60 个断言、22 个场景。
+- SceneEditor Debug、Release 构建通过。
+- 使用带 Perlin 配置的临时场景启动 Release 版，窗口正常运行，随后恢复原场景文件。
+- git diff --check 通过。
+
+**遗留问题**　未进行逐像素 CPU 与 GPU 截图对比。
+**验证补充 · 2026-12-29**
+
+首次使用 Gradient + Perlin 启动时发现栅格 Shader 的局部置换表过大，已移至全局常量。修复后使用 Gradient + Perlin 临时场景启动 Release，两个渲染器均初始化成功，场景文件已恢复。
+### 37 · 2026-12-29 · 修复 Compute Perlin SSBO 字段错位
+
+> 截图显示 Viewport 已有 Perlin 扰动，Ray Trace 仍显示规则图案或材质底色。
+
+**分析**　GLSL 的 ObjectData 字段顺序是 gradient、perlin、type。C++ 上传初始化列表却先写入 perlin 再写入 gradient，Compute Shader 因此读取了错位数据。
+
+**实施方案**　按 SSBO 结构声明顺序调整 C++ 上传顺序，保持栅格和 Compute 使用同一组材质数据。
+
+**验证结果**
+
+- 根目录 x64/Release/SceneEditor.exe 重建通过。
+- Chapter10.Patterns RunTest 通过，60 个断言、22 个场景。
+- git diff --check 通过。
+
+**遗留问题**　未在用户当前场景截图中再次完成交互截屏确认。
+### 38 · 2026-12-29 · Chapter11 反射修复
+
+> Chapter11现在是空项目，先从Chapter10复制代码和场景文件，scene.yaml中地板材质reflective = 1，然后再解决问题
+
+**实施方案**　复制 Chapter10 的 Pattern、Perlin、测试、主程序和场景到 Chapter11。Chapter11 场景地板保持 reflective: 1。CPU 光追复用 ShadowWorld 的递归反射，Compute 光追使用固定 6 次迭代，避免 GLSL 不支持递归函数。实时 OpenGL 视口不处理阴影、反射和折射。
+
+**实际改动**　Chapter11 项目已接入 Chapter10 源文件和 Chapter9 场景加载器。加载器补充读取 ambient、shininess、reflective、transparency、refractiveIndex。Compute SSBO 增加光学材质字段，反射射线沿法线偏移后迭代追踪，达到深度或非反射材质时停止。
+
+**验证结果**
+
+- Chapter11 RunTest 通过，62 个断言、23 个场景。
+- Chapter11 Release 构建通过。
+- Chapter11 Release 主程序渲染完成并写出 PPM。
+- SceneEditor Release 构建通过，Compute Shader 递归错误已改为迭代。
+
+**遗留问题**　未对编辑器中的反射场景截取最终画面。实时 OpenGL 视口按本次范围未加入反射。
+### 39 · 2026-12-29 · 修复非原点平面的 Checker 采样
+
+> 如果平面不在原点，Checker模式就会异常
+
+**分析**　Compute 和 CPU Pattern 对平面局部坐标做了 Y 轴归零。实时栅格 Shader 没有这一步，平面平移后重建坐标的浮点误差会影响 Checker 的 Y 单元判断，Perlin 开启时同样会扰动错误采样层。
+
+**实施方案**　栅格 Shader 在应用 Pattern 变换前将平面物体局部 Y 归零，变换后也与 Compute Shader 一样固定 Pattern Y。球体采样不变。
+
+**实际改动**　增加平面类型 uniform 并在 Pattern 采样处执行坐标归零。新增 Y 平移平面的 Checker + Perlin CPU 回归测试。
+
+**验证结果**
+
+- Chapter10.Patterns RunTest 通过，62 个断言、23 个场景。
+- SceneEditor Release 构建通过，启动后 GLSL 初始化成功。
+- git diff --check 通过。
+
+**遗留问题**　未用用户截图中的具体场景做最终画面对照。

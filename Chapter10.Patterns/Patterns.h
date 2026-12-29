@@ -2,6 +2,8 @@
 
 #include <memory>
 
+#include "Perlin.h"
+
 #include "../Chapter3.Matrices/Matrix.h"
 
 namespace raytracer
@@ -19,6 +21,9 @@ public:
     const Color& b() const { return b_; }
     const Matrix<4>& transform() const { return transform_; }
 
+    Perlin& perlin() { return perlin_; }
+    const Perlin& perlin() const { return perlin_; }
+
     void setTransform(const Matrix<4>& transform);
     virtual Color at(const Tuple& point) const;
     Color operator()(const Tuple& point) const { return at(point); }
@@ -31,6 +36,7 @@ protected:
 private:
     virtual std::shared_ptr<const Pattern> clone() const = 0;
 
+    Perlin perlin_;
     Color a_;
     Color b_;
     Matrix<4> transform_ = Matrix<4>::identity();

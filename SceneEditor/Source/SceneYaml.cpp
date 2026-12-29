@@ -114,6 +114,14 @@ namespace scene_editor
                 patternNode["a"] = Vector(pattern.A());
                 patternNode["b"] = Vector(pattern.B());
                 patternNode["transform"] = WriteTransform(pattern.GetTransform());
+
+                const auto& noise = pattern.Noise();
+                if (noise != raytracer::Perlin{})
+                {
+                    patternNode[raytracer::perlinKey] = noise.enabled();
+                    patternNode[raytracer::strengthKey] = noise.strength();
+                    patternNode[raytracer::frequencyKey] = noise.frequency();
+                }
             }
 
             const auto& transform = object.GetTransform();
@@ -236,6 +244,15 @@ namespace scene_editor
             Read(node["a"], pattern.A());
             Read(node["b"], pattern.B());
             ReadTransform(node["transform"], pattern.GetTransform());
+
+            auto& noise = pattern.Noise();
+            noise.enabled() = node[raytracer::perlinKey].as<bool>(false);
+            Read(node[raytracer::strengthKey], noise.strength());
+            Read(node[raytracer::frequencyKey], noise.frequency());
+            if (!noise.valid())
+            {
+                throw YAML::RepresentationException(node.Mark(), "Invalid Perlin strength or frequency");
+            }
             pattern.Enabled() = true;
         }
 

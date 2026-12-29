@@ -51,12 +51,14 @@ namespace scene_editor
         GLint colorLocation_ = -1;
         GLint inverseModelLocation_ = -1;
         GLint inversePatternLocation_ = -1;
+        GLint planeLocation_ = -1;
         GLint patternTypeLocation_ = -1;
         GLint patternALocation_ = -1;
         GLint patternBLocation_ = -1;
         GLint gradientOffsetLocation_ = -1;
         GLint gradientRepeatsLocation_ = -1;
         GLint gradientTransformLocation_ = -1;
+        GLint perlinLocation_ = -1;
         GLint selectedLocation_ = -1;
         GLint lightLocation_ = -1;
         GLint intensityLocation_ = -1;

@@ -52,16 +52,25 @@ objects:
       type: checkers
       a: [1, 1, 1]
       b: [0, 0, 0]
+  - type: sphere
+    pattern:
+      type: gradient
+      a: [0, 0, 0]
+      b: [1, 1, 1]
+      perlin: true
+      perlin_strength: 0.5
+      perlin_frequency: 2
 )";
     }
 
     const LoadedScene scene = loadScene(path);
     std::filesystem::remove(path);
 
-    REQUIRE(scene.world.objects().size() == 4);
+    REQUIRE(scene.world.objects().size() == 5);
     const auto& objects = scene.world.objects();
     CHECK(objects[0]->material().colorAt(*objects[0], point(2.5, 0, 0)) == Color(1, 1, 1));
     CHECK(objects[1]->material().colorAt(*objects[1], point(0.5, 0, 0)) == Color(0.5, 0.5, 0.5));
     CHECK(objects[2]->material().colorAt(*objects[2], point(1, 0, 0)) == Color(0, 0, 0));
+    CHECK(objects[4]->material().colorAt(*objects[4], point(0.25, 0.25, 0.25)) == Color(0.125, 0.125, 0.125));
     CHECK(objects[3]->material().colorAt(*objects[3], point(1, 0, 0)) == Color(0, 0, 0));
 }

@@ -665,6 +665,20 @@ namespace scene_editor
                 TrackItem(before);
                 ImGui::ColorEdit3("Color B", &pattern.B().x);
                 TrackItem(before);
+
+                auto& noise = pattern.Noise();
+                ImGui::Checkbox("Perlin noise", &noise.enabled());
+                TrackItem(before);
+                if (noise.enabled())
+                {
+                    using raytracer::Perlin;
+                    ImGui::DragFloat("Strength", &noise.strength(), kFineStep, 0, Perlin::maxStrength, "%.2f", kClamp);
+                    TrackItem(before);
+                    ImGui::DragFloat("Frequency", &noise.frequency(), kDragStep,
+                        Perlin::minFrequency, Perlin::maxFrequency, "%.2f", kClamp);
+                    TrackItem(before);
+                }
+
                 if (ImGui::TreeNode("Pattern transform"))
                 {
                     auto& patternTransform = pattern.GetTransform();

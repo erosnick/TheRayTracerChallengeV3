@@ -13,6 +13,45 @@ constexpr Color black(0, 0, 0);
 constexpr Color white(1, 1, 1);
 }
 
+SCENARIO("Perlin perturbs pattern coordinates deterministically")
+{
+    TestPattern pattern;
+    const Tuple sample = point(0.5, 0.5, 0.5);
+    CHECK(pattern.at(sample) == Color(0.5, 0.5, 0.5));
+
+    pattern.perlin().enabled() = true;
+    CHECK(pattern.at(sample) == Color(0.45, 0.5, 0.475));
+    CHECK(pattern.at(point(-0.5, 0.25, 0.75)) == Color(-0.51525946, 0.20776367, 0.7572279));
+    CHECK(pattern.at(point(1, 2, 3)) == Color(1, 2, 3));
+
+    pattern.perlin().strength() = 0;
+    CHECK(pattern.at(sample) == Color(0.5, 0.5, 0.5));
+}
+
+SCENARIO("Perlin samples after both transforms and preserves the plane layer")
+{
+    Plane plane;
+    plane.setTransform(scaling(2, 2, 2));
+    TestPattern pattern;
+    pattern.setTransform(scaling(2, 2, 2));
+    pattern.perlin().enabled() = true;
+    pattern.perlin().strength() = 0.5f;
+    pattern.perlin().frequency() = 2;
+
+    CHECK(pattern.atShape(plane, point(1, 0, 1)) == Color(0.125, 0, 0.3125));
+}
+
+SCENARIO("A translated plane keeps checker coordinates on its local surface")
+{
+    Plane plane;
+    plane.setTransform(translation(0, 3, 0));
+    CheckersPattern pattern = checkersPattern(white, black);
+    pattern.perlin().enabled() = true;
+
+    CHECK(pattern.atShape(plane, point(0.25, 3, 0.25)) == white);
+    CHECK(pattern.atShape(plane, point(0.25, 3, 1.25)) == black);
+}
+
 SCENARIO("Creating a stripe pattern")
 {
     const StripePattern pattern = stripePattern(white, black);

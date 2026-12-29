@@ -1,5 +1,7 @@
 #pragma once
 
+#include "../../Chapter10.Patterns/Perlin.h"
+
 #include <array>
 #include <cstdint>
 #include <vector>
@@ -55,6 +57,8 @@ namespace scene_editor
     public:
         bool& Enabled();
         bool Enabled() const;
+        raytracer::Perlin& Noise() { return noise_; }
+        const raytracer::Perlin& Noise() const { return noise_; }
         PatternType& Type();
         PatternType Type() const;
         glm::vec3& A();
@@ -66,6 +70,7 @@ namespace scene_editor
 
     private:
         bool enabled_ = false;
+        raytracer::Perlin noise_;
         PatternType type_ = PatternType::Stripe;
         glm::vec3 a_{1.0f};
         glm::vec3 b_{0.0f};

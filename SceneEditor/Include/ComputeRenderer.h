@@ -32,6 +32,8 @@ namespace scene_editor
             glm::vec4 patternA;
             glm::vec4 patternB;
             glm::vec4 gradient;
+            glm::vec4 perlin;
+            glm::vec4 optical;
             glm::ivec4 type;
         };
 

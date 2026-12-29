@@ -21,6 +21,7 @@ struct PatternData
     Color a = Color(0, 0, 0);
     Color b = Color(0, 0, 0);
     Matrix<4> transform = Matrix<4>::identity();
+    Perlin perlin;
     bool hasA = false;
     bool hasB = false;
 };
@@ -29,8 +30,13 @@ struct ObjectData
 {
     std::string type = "sphere";
     Color color = Color(1, 1, 1);
+    double ambient = 0.1;
     double diffuse = 0.9;
     double specular = 0.9;
+    double shininess = 200.0;
+    double reflective = 0.0;
+    double transparency = 0.0;
+    double refractiveIndex = 1.0;
     Matrix<4> transform = Matrix<4>::identity();
     PatternData pattern;
     bool hasPattern = false;
@@ -139,6 +145,10 @@ void applyObject(ObjectData& object, const std::string& key, const std::string& 
     {
         object.color = color(value);
     }
+    else if (key == "ambient")
+    {
+        object.ambient = scalar("x:" + value);
+    }
     else if (key == "diffuse")
     {
         object.diffuse = scalar("x:" + value);
@@ -146,6 +156,22 @@ void applyObject(ObjectData& object, const std::string& key, const std::string& 
     else if (key == "specular")
     {
         object.specular = scalar("x:" + value);
+    }
+    else if (key == "shininess")
+    {
+        object.shininess = scalar("x:" + value);
+    }
+    else if (key == "reflective")
+    {
+        object.reflective = scalar("x:" + value);
+    }
+    else if (key == "transparency")
+    {
+        object.transparency = scalar("x:" + value);
+    }
+    else if (key == "refractiveIndex")
+    {
+        object.refractiveIndex = scalar("x:" + value);
     }
     else if (key == "translate" || key == "scale"
         || key == "rotate_x" || key == "rotate_y" || key == "rotate_z")
@@ -159,6 +185,25 @@ void applyPattern(PatternData& pattern, const std::string& key, const std::strin
     if (key == "type")
     {
         pattern.type = value;
+    }
+    else if (key == perlinKey)
+    {
+        if (value != "true" && value != "false")
+        {
+            throw std::runtime_error("Expected a Perlin boolean");
+        }
+        pattern.perlin.enabled() = value == "true";
+    }
+    else if (key == strengthKey || key == frequencyKey)
+    {
+        std::size_t end = 0;
+        const float number = std::stof(value, &end);
+        float& parameter = key == strengthKey ? pattern.perlin.strength() : pattern.perlin.frequency();
+        parameter = number;
+        if (end != value.size() || !pattern.perlin.valid())
+        {
+            throw std::runtime_error("Invalid Perlin parameter: " + key);
+        }
     }
     else if (key == "a")
     {
@@ -205,6 +250,7 @@ std::shared_ptr<const Pattern> makePattern(const PatternData& data)
         throw std::runtime_error("Unknown pattern type: " + data.type);
     }
 
+    pattern->perlin() = data.perlin;
     pattern->setTransform(data.transform);
     return pattern;
 }
@@ -414,8 +460,13 @@ LoadedScene loadScene(const std::filesystem::path& path)
     {
         Material material;
         material.setColor(data.color);
+        material.setAmbient(data.ambient);
         material.setDiffuse(data.diffuse);
         material.setSpecular(data.specular);
+        material.setShininess(data.shininess);
+        material.setReflective(data.reflective);
+        material.setTransparency(data.transparency);
+        material.setRefractiveIndex(data.refractiveIndex);
         if (data.hasPattern)
         {
             material.setPattern(makePattern(data.pattern));
