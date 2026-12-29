@@ -1450,3 +1450,13 @@ extId`。
 - 对比截图暂存于 `E:/Temp/User/SceneRaster-c0be5ad98d2a441abe61f582903a9afa/Perlin_0.2.png` 和 `Perlin_0.8.png`，等待确认后再提交。
 
 **范围说明**　本次未提交或推送。DXR 仍使用全局 AABB 加线性对象遍历，Perlin 采样使用单个固定频率层。
+
+### 60 · 2026-12-30 · OBJ 模型与三角形求交
+
+**实施**　从 `main` 创建 `obj-import` 分支并加入 `fast_obj` Git 子模块。SceneEditor 增加 OBJ 文件按钮、`Mesh` 对象、YAML `type: obj` 和模型材质读取。OpenGL Raster、GLSL Compute、DX12 Raster 与 DXR 增加 OBJ 三角形数据路径。CPU `Triangle` 使用 Möller–Trumbore 求交，Chapter7、Chapter9 和 Chapter11 加载器支持 OBJ/MTL 的基础颜色、环境、镜面、光泽、透明度和折射率。
+
+**测试资源**　新增 `SceneEditor/models/cube.obj`、`cube.mtl` 和 `obj_scene.yaml`。OBJ 场景可由 Chapter7、Chapter9、Chapter11 加载并渲染。
+
+**验证**　SceneEditor、Chapter5、Chapter7、Chapter9、Chapter11 Release 构建通过。Chapter5 RunTest 通过 109 条断言，Chapter9 RunTest 通过 24 条断言。Chapter7、Chapter9、Chapter11 OBJ 场景渲染正常退出。GLSL 与 HLSL Shader 编译通过。SceneEditor 启动保持运行。
+
+**限制**　当前 SceneEditor 将 OBJ 作为单个 Mesh 对象，使用第一个 MTL 材质，CPU 加载器按面读取材质。纹理、平滑组和切线未加入。DXR 继续使用全局 AABB 和线性对象遍历。

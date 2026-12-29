@@ -137,6 +137,7 @@ public:
 
 private:
     Tuple localNormalAt(const Tuple& localPoint) const override;
+    Intersections localIntersect(const Ray& ray) const override;
 
     Tuple a_;
     Tuple b_;

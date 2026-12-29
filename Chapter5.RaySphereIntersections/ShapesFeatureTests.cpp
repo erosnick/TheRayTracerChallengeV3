@@ -89,6 +89,22 @@ SCENARIO("Computing the normal on a transformed shape")
     CHECK(shape.normalAt(point(0, component, -component)) == vector(0, 0.97014, -0.24254));
 }
 
+SCENARIO("Intersecting a triangle")
+{
+    const Triangle triangle(point(0, 1, 0), point(-1, 0, 0), point(1, 0, 0));
+    const auto intersections = triangle.intersect(Ray(point(0, 0.5, -2), vector(0, 0, 1)));
+
+    REQUIRE(intersections.size() == 1);
+    CHECK_THAT(intersections[0].t(), WithinAbs(2.0, tolerance));
+}
+
+SCENARIO("Rejecting a ray outside a triangle")
+{
+    const Triangle triangle(point(0, 1, 0), point(-1, 0, 0), point(1, 0, 0));
+
+    CHECK(triangle.intersect(Ray(point(-2, 0.5, -2), vector(0, 0, 1))).empty());
+}
+
 SCENARIO("A shape has a parent attribute")
 {
     const TestShape shape;

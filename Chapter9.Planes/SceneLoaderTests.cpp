@@ -74,3 +74,30 @@ objects:
     CHECK(objects[4]->material().colorAt(*objects[4], point(0.25, 0.25, 0.25)) == Color(0.125, 0.125, 0.125));
     CHECK(objects[3]->material().colorAt(*objects[3], point(1, 0, 0)) == Color(0, 0, 0));
 }
+
+SCENARIO("A scene loads an OBJ triangle")
+{
+    const auto ticks = std::chrono::steady_clock::now().time_since_epoch().count();
+    const auto folder = std::filesystem::temp_directory_path()
+        / ("ray-obj-" + std::to_string(ticks));
+    std::filesystem::create_directories(folder);
+    const auto objPath = folder / "triangle.obj";
+    const auto scenePath = folder / "scene.yaml";
+    {
+        std::ofstream obj(objPath);
+        REQUIRE(obj.good());
+        obj << "v -1 -1 0\nv 1 -1 0\nv 0 1 0\nf 1 2 3\n";
+        std::ofstream scene(scenePath);
+        REQUIRE(scene.good());
+        scene << "camera:\n  horizontal_size: 1\n  vertical_size: 1\n"
+            << "  field_of_view: 1\n  from: [0, 0, -2]\n  to: [0, 0, 0]\n"
+            << "  up: [0, 1, 0]\nlight:\n  position: [0, 0, -2]\n"
+            << "  intensity: [1, 1, 1]\nobjects:\n  - type: obj\n"
+            << "    model: triangle.obj\n";
+    }
+
+    const LoadedScene loaded = loadScene(scenePath);
+    REQUIRE(loaded.world.objects().size() == 1);
+    CHECK(loaded.world.intersect(Ray(point(0, 0, -2), vector(0, 0, 1))).size() == 1);
+    std::filesystem::remove_all(folder);
+}

@@ -7,6 +7,7 @@
     <ClCompile Include="Source/SceneYaml.cpp"><Filter>Source</Filter></ClCompile>
     <ClCompile Include="Source/Renderer.cpp"><Filter>Source</Filter></ClCompile>
     <ClCompile Include="Source/ComputeRenderer.cpp"><Filter>Source</Filter></ClCompile>
+    <ClCompile Include="Source/ObjLoader.cpp"><Filter>Source</Filter></ClCompile>
     <ClCompile Include="..\ThirdParty\Generated/glad/src/gl.c"><Filter>Generated\GLAD\Source</Filter></ClCompile>
     <ClCompile Include="..\ThirdParty/imgui/imgui.cpp"><Filter>ThirdParty\Dear ImGui\Source</Filter></ClCompile>
     <ClCompile Include="..\ThirdParty/imgui/imgui_draw.cpp"><Filter>ThirdParty\Dear ImGui\Source</Filter></ClCompile>
@@ -75,6 +76,7 @@
     <ClInclude Include="Include/Renderer.h"><Filter>Header</Filter></ClInclude>
     <ClInclude Include="Include/ComputeRenderer.h"><Filter>Header</Filter></ClInclude>
     <ClInclude Include="Include/EditorApp.h"><Filter>Header</Filter></ClInclude>
+    <ClInclude Include="Include/ObjLoader.h"><Filter>Header</Filter></ClInclude>
     <ClInclude Include="..\ThirdParty\Generated/glad/include/glad/gl.h"><Filter>Generated\GLAD\Header</Filter></ClInclude>
     <ClInclude Include="..\ThirdParty\Generated/glad/include/KHR/khrplatform.h"><Filter>Generated\GLAD\Header</Filter></ClInclude>
     <ClInclude Include="..\ThirdParty/imgui/imgui.h"><Filter>ThirdParty\Dear ImGui\Header</Filter></ClInclude>

@@ -12,6 +12,7 @@
 #include <shlobj.h>
 
 #include "EditorApp.h"
+#include "ObjLoader.h"
 
 #define GLFW_EXPOSE_NATIVE_WIN32
 #include <GLFW/glfw3native.h>
@@ -520,6 +521,11 @@ namespace scene_editor
         {
             AddObject(ObjectType::Plane);
         }
+        ImGui::SameLine();
+        if (ImGui::Button("+ OBJ"))
+        {
+            ObjFile();
+        }
 
         ImGui::SameLine();
         DrawPalette();
@@ -832,9 +838,13 @@ namespace scene_editor
         {
             ImGui::DragFloat("Radius", &object->Radius(), kFineStep, kMinScale, kMaxSize, "%.3f", kClamp);
         }
-        else
+        else if (object->Type() == ObjectType::Plane)
         {
             ImGui::DragFloat2("Size X / Z", &object->PlaneSize().x, kDragStep, kMinScale, kMaxSize, "%.2f", kClamp);
+        }
+        else
+        {
+            ImGui::TextDisabled("Model: %s", object->ModelPath().c_str());
         }
 
         ImGui::SeparatorText("Material");
@@ -1114,6 +1124,46 @@ namespace scene_editor
             object.Color() = NextColor();
         }
         status_ = std::string("Added ") + ObjectTypeName(type);
+    }
+
+    bool EditorApp::ObjFile()
+    {
+        wchar_t buffer[1024]{};
+        OPENFILENAMEW dialog{};
+        dialog.lStructSize = sizeof(dialog);
+        dialog.hwndOwner = glfwGetWin32Window(window_);
+        dialog.lpstrFile = buffer;
+        dialog.nMaxFile = static_cast<DWORD>(std::size(buffer));
+        dialog.lpstrFilter = L"OBJ files\0*.obj\0All files\0*.*\0";
+        dialog.lpstrDefExt = L"obj";
+        dialog.Flags = OFN_EXPLORER | OFN_FILEMUSTEXIST | OFN_NOCHANGEDIR;
+        if (!GetOpenFileNameW(&dialog))
+        {
+            return false;
+        }
+
+        ObjMeshData data;
+        std::string error;
+        const std::filesystem::path path(buffer);
+        if (!LoadObj(path, data, error))
+        {
+            status_ = "OBJ load failed - " + error;
+            return false;
+        }
+
+        auto& object = scene_.Add(ObjectType::Mesh);
+        object.ModelPath() = path.string();
+        object.Material() = data.material;
+        object.MeshPositions().reserve(data.vertices.size());
+        object.MeshNormals().reserve(data.vertices.size());
+        for (const auto& vertex : data.vertices)
+        {
+            object.MeshPositions().push_back(vertex.position);
+            object.MeshNormals().push_back(vertex.normal);
+        }
+        object.MeshIndices() = std::move(data.indices);
+        status_ = "Added OBJ " + path.filename().string();
+        return true;
     }
 
     glm::vec3 EditorApp::NextColor()

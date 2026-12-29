@@ -248,7 +248,9 @@ void main()
         {
             const auto size = object.PlaneSize();
             const auto dimensions = object.Type() == ObjectType::Sphere
-                ? glm::vec3(object.Radius()) : glm::vec3(size.x, 1.0f, size.y);
+                ? glm::vec3(object.Radius())
+                : object.Type() == ObjectType::Plane
+                    ? glm::vec3(size.x, 1.0f, size.y) : glm::vec3(1.0f);
             return glm::scale(object.GetTransform().Matrix(), dimensions);
         }
     }
@@ -272,6 +274,11 @@ void main()
         DeleteFramebuffer();
         DeleteMesh(sphere_);
         DeleteMesh(plane_);
+        for (auto& [id, mesh] : objectMeshes_)
+        {
+            DeleteMesh(mesh);
+        }
+        objectMeshes_.clear();
         if (program_ != 0)
         {
             glDeleteProgram(program_);
@@ -406,7 +413,24 @@ void main()
                 }
 
                 const auto model = Model(object);
-                const auto& mesh = object.Type() == ObjectType::Sphere ? sphere_ : plane_;
+                const Mesh* mesh = nullptr;
+                if (object.Type() == ObjectType::Sphere)
+                {
+                    mesh = &sphere_;
+                }
+                else if (object.Type() == ObjectType::Plane)
+                {
+                    mesh = &plane_;
+                }
+                else
+                {
+                    auto& cached = objectMeshes_[object.Id()];
+                    if (cached.vao == 0 && !CreateObjectMesh(object, cached))
+                    {
+                        return;
+                    }
+                    mesh = &cached;
+                }
                 const auto& material = object.Material();
                 glUniform4f(materialLocation_, material.Ambient(), material.Diffuse(), material.Specular(), material.Shininess());
                 glUniformMatrix4fv(modelLocation_, 1, GL_FALSE, &model[0][0]);
@@ -415,7 +439,8 @@ void main()
                 const auto patternTransform = pattern.GetTransform().Matrix();
                 const auto inversePattern = glm::inverse(patternTransform);
                 const float gradientOffset = object.Type() == ObjectType::Sphere
-                    ? kSphereHalfExtent : kPlaneHalfExtent;
+                    ? kSphereHalfExtent : object.Type() == ObjectType::Plane
+                        ? kPlaneHalfExtent : 1.0f;
                 const float gradientRepeats = std::abs(object.GetTransform().Scale().x);
                 glUniformMatrix4fv(inverseModelLocation_, 1, GL_FALSE, &inverseModel[0][0]);
                 glUniformMatrix4fv(inversePatternLocation_, 1, GL_FALSE, &inversePattern[0][0]);
@@ -439,8 +464,8 @@ void main()
                 glUniform1f(reflectiveLocation_, objectReflection || objectCubeReflection
                     ? material.Reflective() : 0.0f);
                 glUniform1i(selectedLocation_, !auxiliaryPass && object.Id() == scene.SelectedId());
-                glBindVertexArray(mesh.vao);
-                glDrawElements(GL_TRIANGLES, mesh.indexCount, GL_UNSIGNED_INT, nullptr);
+                glBindVertexArray(mesh->vao);
+                glDrawElements(GL_TRIANGLES, mesh->indexCount, GL_UNSIGNED_INT, nullptr);
             };
 
             for (const auto& object : scene.Objects())
@@ -600,7 +625,7 @@ void main()
                 const float first = (-b - root) / a;
                 distance = first >= 0.0f ? first : (-b + root) / a;
             }
-            else
+            else if (object.Type() == ObjectType::Plane)
             {
                 const auto normal = glm::transpose(glm::mat3(inverseModel))[1];
                 if (std::abs(direction.y) <= kParallelEpsilon * glm::length(normal))
@@ -613,6 +638,46 @@ void main()
                 if (std::abs(hit.x) > kPlaneHalfExtent || std::abs(hit.z) > kPlaneHalfExtent)
                 {
                     continue;
+                }
+            }
+            else
+            {
+                for (std::size_t index = 0; index + 2 < object.MeshIndices().size(); index += 3)
+                {
+                    const auto readVertex = [&](std::size_t offset)
+                    {
+                        return object.MeshPositions()[object.MeshIndices()[offset]];
+                    };
+                    const glm::vec3 a = readVertex(index);
+                    const glm::vec3 b = readVertex(index + 1);
+                    const glm::vec3 c = readVertex(index + 2);
+                    const glm::vec3 edge1 = b - a;
+                    const glm::vec3 edge2 = c - a;
+                    const glm::vec3 crossDirection = glm::cross(direction, edge2);
+                    const float determinant = glm::dot(edge1, crossDirection);
+                    if (std::abs(determinant) <= kParallelEpsilon)
+                    {
+                        continue;
+                    }
+                    const float inverse = 1.0f / determinant;
+                    const glm::vec3 delta = originLocal - a;
+                    const float u = inverse * glm::dot(delta, crossDirection);
+                    if (u < 0.0f || u > 1.0f)
+                    {
+                        continue;
+                    }
+                    const glm::vec3 crossDelta = glm::cross(delta, edge1);
+                    const float v = inverse * glm::dot(direction, crossDelta);
+                    if (v < 0.0f || u + v > 1.0f)
+                    {
+                        continue;
+                    }
+                    const float candidate = inverse * glm::dot(edge2, crossDelta);
+                    if (candidate >= 0.0f && candidate <= bestDistance)
+                    {
+                        distance = candidate;
+                        bestDistance = candidate;
+                    }
                 }
             }
 
@@ -746,6 +811,47 @@ void main()
 
         createMesh(sphereVertices, sphereIndices, sphere_);
         createMesh(planeVertices, planeIndices, plane_);
+        return true;
+    }
+
+    bool Renderer::CreateObjectMesh(const SceneObject& object, Mesh& mesh)
+    {
+        if (object.MeshPositions().empty() || object.MeshIndices().empty()
+            || object.MeshPositions().size() != object.MeshNormals().size())
+        {
+            return false;
+        }
+
+        std::vector<Vertex> vertices;
+        vertices.reserve(object.MeshPositions().size());
+        for (std::size_t index = 0; index < object.MeshPositions().size(); ++index)
+        {
+            vertices.push_back({object.MeshPositions()[index], object.MeshNormals()[index]});
+        }
+        const auto createMesh = [](const std::vector<Vertex>& values,
+                                   const std::vector<std::uint32_t>& indices, Mesh& target)
+        {
+            glGenVertexArrays(1, &target.vao);
+            glGenBuffers(1, &target.vbo);
+            glGenBuffers(1, &target.ebo);
+            glBindVertexArray(target.vao);
+            glBindBuffer(GL_ARRAY_BUFFER, target.vbo);
+            glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(values.size() * sizeof(Vertex)),
+                values.data(), GL_STATIC_DRAW);
+            glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, target.ebo);
+            glBufferData(GL_ELEMENT_ARRAY_BUFFER,
+                static_cast<GLsizeiptr>(indices.size() * sizeof(std::uint32_t)),
+                indices.data(), GL_STATIC_DRAW);
+            glEnableVertexAttribArray(0);
+            glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, sizeof(Vertex),
+                reinterpret_cast<void*>(offsetof(Vertex, position)));
+            glEnableVertexAttribArray(1);
+            glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, sizeof(Vertex),
+                reinterpret_cast<void*>(offsetof(Vertex, normal)));
+            glBindVertexArray(0);
+            target.indexCount = static_cast<GLsizei>(indices.size());
+        };
+        createMesh(vertices, object.MeshIndices(), mesh);
         return true;
     }
 

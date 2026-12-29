@@ -18,3 +18,6 @@
 [submodule "ThirdParty/yaml-cpp"]
 	path = ThirdParty/yaml-cpp
 	url = https://github.com/jbeder/yaml-cpp.git
+[submodule "ThirdParty/fast_obj"]
+	path = ThirdParty/fast_obj
+	url = https://github.com/thisistherk/fast_obj.git

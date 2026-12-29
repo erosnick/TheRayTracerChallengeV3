@@ -3,6 +3,7 @@
 #include <array>
 #include <cstdint>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 #include <d3d12.h>
@@ -63,6 +64,7 @@ namespace scene_editor
         bool CreatePipeline(std::string& error);
         bool CreateRayPipeline(std::string& error);
         bool CreateMeshes(std::string& error);
+        bool CreateObjectMesh(const SceneObject& object, Mesh& mesh, std::string& error);
         bool CreateTarget(int width, int height);
         bool CreateBuffer(const void* data, UINT64 size,
                           Microsoft::WRL::ComPtr<ID3D12Resource>& buffer,
@@ -128,10 +130,12 @@ namespace scene_editor
         Microsoft::WRL::ComPtr<ID3D12Resource> rayTlas_;
         Microsoft::WRL::ComPtr<ID3D12Resource> rayTlasScratch_;
         Microsoft::WRL::ComPtr<ID3D12Resource> rayObjectBuffer_;
+        Microsoft::WRL::ComPtr<ID3D12Resource> rayTriangleBuffer_;
         UINT rayRecordSize_ = 0;
         UINT rayDescriptorStride_ = 0;
         Mesh sphere_;
         Mesh plane_;
+        std::unordered_map<std::uint64_t, Mesh> objectMeshes_;
         // 拾取复用编辑器已有的 CPU 求交逻辑，避免为 DX12 维护第二套输入规则。
         Renderer picker_;
     };
