@@ -436,6 +436,11 @@ void main()
         objects.reserve(scene.Objects().size());
         for (const auto& object : scene.Objects())
         {
+            if (!object.Visible())
+            {
+                continue;
+            }
+
             glm::mat4 model = object.GetTransform().Matrix();
             if (object.Type() == ObjectType::Sphere)
             {

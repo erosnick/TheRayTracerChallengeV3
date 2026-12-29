@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <filesystem>
 #include <optional>
 #include <string>
@@ -52,6 +53,9 @@ namespace scene_editor
         void DrawDeletePopup();
         void AddObject(ObjectType type);
         glm::vec3 NextColor();
+        void BeginRename();
+        void CommitRename();
+        void CancelRename();
         bool SceneFile(bool save);
         bool SaveScene();
         bool SavePath(const std::filesystem::path& path);
@@ -103,5 +107,8 @@ namespace scene_editor
         bool dockReady_ = false;
         bool flying_ = false;
         bool gizmoEditing_ = false;
+        std::uint64_t renameId_ = 0;
+        std::array<char, 128> renameBuffer_{};
+        bool renameFocus_ = false;
     };
 }

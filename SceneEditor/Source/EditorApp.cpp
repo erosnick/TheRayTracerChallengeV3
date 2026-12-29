@@ -57,6 +57,9 @@ namespace scene_editor
         constexpr float kLightPickRadius = 12.0f;
         constexpr ImU32 kLightMarkerColor = IM_COL32(255, 224, 96, 230);
         constexpr ImU32 kLightSelectedColor = IM_COL32(255, 153, 32, 255);
+        constexpr float kVisibilityIconRadius = 7.0f;
+        constexpr ImU32 kVisibilityIconColor = IM_COL32(150, 220, 220, 255);
+        constexpr ImU32 kHiddenIconColor = IM_COL32(120, 130, 145, 220);
 
         struct Palette
         {
@@ -97,6 +100,33 @@ namespace scene_editor
                 draw->AddCircleFilled({x, y}, radius, ImGui::GetColorU32(color));
                 x += pitch;
             }
+        }
+
+        bool VisibilityButton(bool visible)
+        {
+            const float size = ImGui::GetFrameHeight();
+            const bool clicked = ImGui::InvisibleButton("##visibility", {size, size});
+            const auto min = ImGui::GetItemRectMin();
+            const auto max = ImGui::GetItemRectMax();
+            const ImVec2 center{(min.x + max.x) * 0.5f, (min.y + max.y) * 0.5f};
+            const ImU32 color = visible ? kVisibilityIconColor : kHiddenIconColor;
+            auto* draw = ImGui::GetWindowDrawList();
+            draw->AddEllipse(center, {kVisibilityIconRadius, kVisibilityIconRadius * 0.58f},
+                             color, 0.0f, 0, 1.5f);
+            if (visible)
+            {
+                draw->AddCircleFilled(center, 2.2f, color);
+            }
+            else
+            {
+                draw->AddLine({center.x - 7.0f, center.y - 7.0f},
+                              {center.x + 7.0f, center.y + 7.0f}, color, 1.5f);
+            }
+            if (ImGui::IsItemHovered())
+            {
+                ImGui::SetTooltip(visible ? "Hide object" : "Show object");
+            }
+            return clicked;
         }
 
         void DrawFps(const ImVec2& origin)
@@ -548,14 +578,65 @@ namespace scene_editor
         TrackItem(intensityBefore);
 
         ImGui::SeparatorText("Objects");
-        for (const auto& object : scene_.Objects())
+        for (const auto& item : scene_.Objects())
         {
-            const bool selected = object.Id() == scene_.SelectedId();
-            const auto label = std::string(ObjectTypeName(object.Type())) + " " + std::to_string(object.Id());
-            if (ImGui::Selectable(label.c_str(), selected))
+            auto* object = scene_.Find(item.Id());
+            if (!object)
             {
-                scene_.Select(object.Id());
+                continue;
             }
+
+            const auto idLabel = std::to_string(object->Id());
+            ImGui::PushID(idLabel.c_str());
+            const auto before = scene_.Capture();
+            const float iconWidth = ImGui::GetFrameHeight();
+            const float rowWidth = std::max(0.0f,
+                ImGui::GetContentRegionAvail().x - iconWidth - ImGui::GetStyle().ItemSpacing.x);
+            const bool selected = object->Id() == scene_.SelectedId();
+            if (object->Id() == renameId_)
+            {
+                ImGui::SetNextItemWidth(rowWidth);
+                if (renameFocus_)
+                {
+                    ImGui::SetKeyboardFocusHere();
+                    renameFocus_ = false;
+                }
+                const bool submitted = ImGui::InputText("##rename", renameBuffer_.data(),
+                    renameBuffer_.size(), ImGuiInputTextFlags_EnterReturnsTrue
+                    | ImGuiInputTextFlags_AutoSelectAll);
+                if (submitted)
+                {
+                    CommitRename();
+                }
+                else if (ImGui::IsItemActive() && ImGui::IsKeyPressed(ImGuiKey_Escape, false))
+                {
+                    CancelRename();
+                }
+            }
+            else
+            {
+                const bool clicked = ImGui::Selectable(object->Name().c_str(), selected, 0,
+                                                       {rowWidth, 0.0f});
+                if (clicked)
+                {
+                    CancelRename();
+                    scene_.Select(object->Id());
+                }
+                if (ImGui::IsItemHovered()
+                    && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
+                {
+                    scene_.Select(object->Id());
+                    BeginRename();
+                }
+            }
+            ImGui::SameLine();
+            if (VisibilityButton(object->Visible()))
+            {
+                object->Visible() = !object->Visible();
+                BeginEdit(before);
+                FinishEdit();
+            }
+            ImGui::PopID();
         }
         ImGui::End();
     }
@@ -654,7 +735,11 @@ namespace scene_editor
         }
 
         const auto before = scene_.Capture();
-        ImGui::Text("%s %llu", ObjectTypeName(object->Type()), object->Id());
+        ImGui::TextUnformatted(object->Name().c_str());
+        ImGui::TextDisabled("%s %llu", ObjectTypeName(object->Type()), object->Id());
+        const auto visibilityBefore = scene_.Capture();
+        ImGui::Checkbox("Visible", &object->Visible());
+        TrackItem(visibilityBefore);
         ImGui::SeparatorText("Transform");
         auto& transform = object->GetTransform();
         ImGui::DragFloat3("Position", &transform.Position().x, kDragStep, 0, 0, "%.2f");
@@ -819,7 +904,7 @@ namespace scene_editor
         }
 
         auto* object = scene_.Find(scene_.SelectedId());
-        if (!object || flying_)
+        if (!object || !object->Visible() || flying_)
         {
             return;
         }
@@ -912,6 +997,7 @@ namespace scene_editor
             const ImVec2 mouse{io.MousePos.x, io.MousePos.y};
             if (PickLight(mouse, origin, size))
             {
+                CancelRename();
                 scene_.SelectLight();
                 gizmoOperation_ = ImGuizmo::TRANSLATE;
             }
@@ -919,6 +1005,7 @@ namespace scene_editor
             {
                 std::uint64_t id = 0;
                 renderer_.Pick(scene_, camera_, {mouse.x, mouse.y}, {origin.x, origin.y}, {size.x, size.y}, id);
+                CancelRename();
                 scene_.Select(id);
             }
         }
@@ -967,6 +1054,54 @@ namespace scene_editor
         constexpr float gamma = 2.2f;
         const auto color = ImGui::ColorConvertU32ToFloat4(lastColor_);
         return glm::pow(glm::vec3(color.x, color.y, color.z), glm::vec3(gamma));
+    }
+
+    void EditorApp::BeginRename()
+    {
+        if (scene_.LightSelected())
+        {
+            return;
+        }
+
+        const auto* object = scene_.Find(scene_.SelectedId());
+        if (!object)
+        {
+            return;
+        }
+
+        renameId_ = object->Id();
+        renameBuffer_.fill('\0');
+        std::snprintf(renameBuffer_.data(), renameBuffer_.size(), "%s", object->Name().c_str());
+        renameFocus_ = true;
+    }
+
+    void EditorApp::CommitRename()
+    {
+        if (renameId_ == 0)
+        {
+            return;
+        }
+
+        const auto before = scene_.Capture();
+        const std::string name(renameBuffer_.data());
+        if (scene_.Rename(renameId_, name))
+        {
+            BeginEdit(before);
+            FinishEdit();
+            status_ = "Renamed object";
+            CancelRename();
+        }
+        else
+        {
+            status_ = "Name is empty or already used";
+        }
+    }
+
+    void EditorApp::CancelRename()
+    {
+        renameId_ = 0;
+        renameFocus_ = false;
+        renameBuffer_.fill('\0');
     }
 
     void EditorApp::NewScene()
@@ -1041,6 +1176,11 @@ namespace scene_editor
     void EditorApp::HandleShortcuts()
     {
         const auto& io = ImGui::GetIO();
+        if (renameId_ != 0 && ImGui::IsKeyPressed(ImGuiKey_Escape, false))
+        {
+            CancelRename();
+            return;
+        }
         if (io.WantTextInput || ImGui::IsAnyItemActive()
             || ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup))
         {
@@ -1065,6 +1205,12 @@ namespace scene_editor
         if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_Y, false))
         {
             Redo();
+            return;
+        }
+
+        if (ImGui::IsKeyPressed(ImGuiKey_F2, false))
+        {
+            BeginRename();
             return;
         }
 
@@ -1187,6 +1333,7 @@ namespace scene_editor
     {
         if (scene_.Find(deleteId_) != nullptr)
         {
+            CancelRename();
             BeginEdit();
             scene_.Select(deleteId_);
             scene_.DeleteSelected();
@@ -1278,6 +1425,7 @@ namespace scene_editor
     void EditorApp::ClearHistory()
     {
         deleteId_ = 0;
+        CancelRename();
         gizmoEditing_ = false;
         edit_.reset();
         undo_.clear();

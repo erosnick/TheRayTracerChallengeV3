@@ -4,6 +4,7 @@
 
 #include <array>
 #include <cstdint>
+#include <string>
 #include <vector>
 
 #include <glm/mat4x4.hpp>
@@ -129,6 +130,10 @@ namespace scene_editor
     public:
         std::uint64_t Id() const;
         ObjectType Type() const;
+        std::string& Name();
+        const std::string& Name() const;
+        bool& Visible();
+        bool Visible() const;
         Transform& GetTransform();
         const Transform& GetTransform() const;
         SurfaceMaterial& Material();
@@ -144,6 +149,8 @@ namespace scene_editor
         friend class Scene;
         std::uint64_t id_ = 0;
         ObjectType type_ = ObjectType::Sphere;
+        std::string name_;
+        bool visible_ = true;
         Transform transform_;
         SurfaceMaterial material_;
         float radius_ = 1.0f;
@@ -207,6 +214,7 @@ namespace scene_editor
         const std::vector<SceneObject>& Objects() const;
         SceneObject* Find(std::uint64_t id);
         const SceneObject* Find(std::uint64_t id) const;
+        bool Rename(std::uint64_t id, const std::string& name);
 
         std::uint64_t SelectedId() const;
         void Select(std::uint64_t id);
@@ -218,6 +226,7 @@ namespace scene_editor
 
     private:
         bool SameObjects(const std::vector<SceneObject>& saved) const;
+        std::string NextName(ObjectType type) const;
 
         std::vector<SceneObject> objects_;
         PointLight light_;

@@ -1275,3 +1275,31 @@ extId`。
 - `git diff --check` 通过。
 
 **范围说明**　当前透明阴影使用无色透射率乘积，未加入 Fresnel 阴影分配和 Beer-Lambert 吸收。
+
+### 45 · 2026-12-29 · 场景物体显隐与改名
+
+> 场景物体添加显隐功能和 F2 改名功能。
+
+**确认方案**　隐藏对象不参与两个视口的渲染、GLSL 求交、阴影和拾取。隐藏后保留选择状态，Inspector 可恢复显示。Scene 面板提供显隐按钮，Inspector 提供 `Visible` 复选框。名称按类型独立编号并保持唯一。功能范围为 SceneEditor 和 YAML。
+
+**实际改动**　SceneObject 增加名称和可见性字段。新增对象自动命名为 `Sphere 1`、`Plane 1` 等可用名称。Scene 面板支持 Hide/Show，Inspector 支持 Visible。选中对象后按 F2 进入行内编辑，Enter 提交，Esc 取消，重复或空名称拒绝。名称、显隐和相关编辑纳入脏标记、Undo/Redo。Renderer、ComputeRenderer 和拾取逻辑跳过隐藏对象。YAML 写入 `name` 和 `visible`，旧场景缺少字段时使用默认值。
+
+**验证**
+
+- SceneEditor Release 构建通过，0 个警告、0 个错误。
+- SceneEditor 启动 3 秒未退出。
+- `git diff --check` 通过。
+
+**范围说明**　Chapter11 CPU Ray Trace 暂不读取 `visible` 字段，后续需要时再扩展 CPU 场景对象模型。
+
+### 46 · 2026-12-29 · 优化显隐和改名交互
+
+> 将显隐按钮移到右侧，支持眼睛图标和双击改名。
+
+**实际改动**　Scene 面板每个对象行的显隐控件移到右侧，使用 ImGui 自绘眼睛图标并保留 Hide/Show 工具提示。对象名称支持双击进入编辑。F2、双击均可进入改名，Enter 提交，Esc 取消，失去焦点后仍可用 Esc 退出。
+
+**验证**
+
+- SceneEditor Release 构建通过，0 个警告、0 个错误。
+- SceneEditor 启动 3 秒未退出。
+- `git diff --check` 通过。

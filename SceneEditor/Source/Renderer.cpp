@@ -291,6 +291,11 @@ void main()
         glDepthFunc(GL_LEQUAL);
         const auto draw = [&](const SceneObject& object)
         {
+            if (!object.Visible())
+            {
+                return;
+            }
+
             const auto model = Model(object);
             const auto& mesh = object.Type() == ObjectType::Sphere ? sphere_ : plane_;
             const auto& material = object.Material();
@@ -323,12 +328,12 @@ void main()
 
         for (const auto& object : scene.Objects())
         {
-            if (object.Id() != scene.SelectedId())
+            if (object.Visible() && object.Id() != scene.SelectedId())
             {
                 draw(object);
             }
         }
-        if (const auto* selected = scene.Find(scene.SelectedId()))
+        if (const auto* selected = scene.Find(scene.SelectedId()); selected && selected->Visible())
         {
             draw(*selected);
         }
@@ -376,6 +381,11 @@ void main()
         std::uint64_t bestId = 0;
         for (const auto& object : scene.Objects())
         {
+            if (!object.Visible())
+            {
+                continue;
+            }
+
             const auto inverseModel = glm::inverse(Model(object));
             const glm::vec3 originLocal = inverseModel * glm::vec4(rayOrigin, 1.0f);
             // Leave the direction unnormalized so distances remain comparable across scales.

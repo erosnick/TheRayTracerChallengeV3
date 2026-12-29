@@ -112,6 +112,10 @@ namespace scene_editor
 
     std::uint64_t SceneObject::Id() const { return id_; }
     ObjectType SceneObject::Type() const { return type_; }
+    std::string& SceneObject::Name() { return name_; }
+    const std::string& SceneObject::Name() const { return name_; }
+    bool& SceneObject::Visible() { return visible_; }
+    bool SceneObject::Visible() const { return visible_; }
     Transform& SceneObject::GetTransform() { return transform_; }
     const Transform& SceneObject::GetTransform() const { return transform_; }
     SurfaceMaterial& SceneObject::Material() { return material_; }
@@ -200,6 +204,7 @@ namespace scene_editor
         SceneObject object;
         object.id_ = nextId_++;
         object.type_ = type;
+        object.name_ = NextName(type);
         object.material_.Color() = type == ObjectType::Sphere
             ? glm::vec3(0.75f, 0.32f, 0.18f)
             : glm::vec3(0.45f, 0.55f, 0.65f);
@@ -270,6 +275,8 @@ namespace scene_editor
             const auto& currentMaterial = current.Material();
             const auto& savedMaterial = saved.Material();
             if (current.type_ != saved.type_
+                || current.name_ != saved.name_
+                || current.visible_ != saved.visible_
                 || !Same(currentTransform.Position(), savedTransform.Position())
                 || !Same(currentTransform.Rotation(), savedTransform.Rotation())
                 || !Same(currentTransform.Scale(), savedTransform.Scale())
@@ -299,6 +306,23 @@ namespace scene_editor
         return true;
     }
 
+    std::string Scene::NextName(ObjectType type) const
+    {
+        const std::string prefix = ObjectTypeName(type);
+        for (std::size_t index = 1;; ++index)
+        {
+            const std::string candidate = prefix + " " + std::to_string(index);
+            const auto found = std::ranges::find_if(objects_, [&](const auto& object)
+            {
+                return object.Name() == candidate;
+            });
+            if (found == objects_.end())
+            {
+                return candidate;
+            }
+        }
+    }
+
     const std::vector<SceneObject>& Scene::Objects() const { return objects_; }
 
     SceneObject* Scene::Find(std::uint64_t id)
@@ -323,6 +347,31 @@ namespace scene_editor
             }
         }
         return nullptr;
+    }
+
+    bool Scene::Rename(std::uint64_t id, const std::string& name)
+    {
+        if (name.empty())
+        {
+            return false;
+        }
+
+        auto* object = Find(id);
+        if (!object)
+        {
+            return false;
+        }
+
+        for (const auto& other : objects_)
+        {
+            if (other.Id() != id && other.Name() == name)
+            {
+                return false;
+            }
+        }
+
+        object->Name() = name;
+        return true;
     }
 
     std::uint64_t Scene::SelectedId() const { return selectedId_; }

@@ -97,6 +97,8 @@ namespace scene_editor
             const auto& material = object.Material();
             YAML::Node node;
             node["type"] = sphere ? kSphere : kPlane;
+            node["name"] = object.Name();
+            node["visible"] = object.Visible();
             node["color"] = Vector(material.Color());
             node["ambient"] = material.Ambient();
             node["diffuse"] = material.Diffuse();
@@ -266,6 +268,15 @@ namespace scene_editor
             }
 
             auto& object = scene.Add(sphere ? ObjectType::Sphere : ObjectType::Plane);
+            if (const auto name = node["name"])
+            {
+                const auto value = name.as<std::string>();
+                if (!scene.Rename(object.Id(), value))
+                {
+                    throw YAML::RepresentationException(name.Mark(), "Invalid or duplicate object name");
+                }
+            }
+            object.Visible() = node["visible"].as<bool>(true);
             Read(node["radius"], object.Radius());
             Read(node["size"], object.PlaneSize());
             if (object.Radius() <= 0.0f || glm::any(glm::lessThanEqual(object.PlaneSize(), glm::vec2(0))))
