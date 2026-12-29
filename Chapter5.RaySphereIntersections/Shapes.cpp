@@ -174,7 +174,17 @@ Intersections Plane::localIntersect(const Ray& local) const
         return {};
     }
 
-    return {{-local.origin().y() / local.direction().y(), *this}};
+    const double distance = -local.origin().y() / local.direction().y();
+    if (finite_)
+    {
+        const Tuple position = local.origin() + local.direction() * distance;
+        if (std::abs(position.x()) > halfWidth_ || std::abs(position.z()) > halfDepth_)
+        {
+            return {};
+        }
+    }
+
+    return {{distance, *this}};
 }
 
 Tuple Triangle::localNormalAt(const Tuple&) const

@@ -1182,3 +1182,42 @@ extId`。
 - git diff --check 通过。
 
 **遗留问题**　未用用户截图中的具体场景做最终画面对照。
+### 40 · 2026-12-29 · 对齐 CPU 与 GLSL 平面 Checker
+
+> 图中有 3 个问题：CPU Ray Trace 和 OpenGL/GLSL Ray Trace 的平面尺寸对不上，Checker 缩放对不上，CPU Ray Trace 有噪点而 GLSL 正常。
+
+**分析**　CPU SceneLoader 忽略了 YAML 的 size，CPU 使用无限平面，GLSL 使用有限平面。两者的物体空间范围和 Checker 坐标因此不同。CPU Pattern 对平面只在 Perlin 开启时把局部 Y 归零，旋转平面会因浮点误差让 floor(Y) 在 Checker 单元间跳变。
+
+**实施方案**　让 CPU Plane 支持有限边界，读取 YAML 的 size 后使用与 GLSL 相同的 [-0.5, 0.5] 局部范围，并将尺寸乘入物体变换。所有 CPU 平面 Pattern 采样固定局部 Y=0。保留无 size 场景的无限 Plane 兼容行为。
+
+**实际改动**　增加有限 Plane 构造和边界求交。SceneLoader 解析两维 size，创建有限平面并应用尺寸变换。Checker 回归测试覆盖平移平面，Plane 测试覆盖边界拒绝。
+
+**验证结果**
+
+- Chapter9.Planes RunTest 通过，20 个断言、7 个场景。
+- Chapter10.Patterns RunTest 通过，62 个断言、23 个场景。
+- Chapter11.ReflectionAndRefraction RunTest 通过，62 个断言、23 个场景。
+- SceneEditor Release 构建通过。
+- CPU 单线程、多线程输出一致。
+- 修复后 CPU PPM 噪点消失。
+- git diff --check 通过。
+
+**遗留问题**　未完成 CPU PPM 与当前编辑器 Compute 视口的逐像素自动比较。之前一次对照误用了仓库根目录工作目录，已重新用 Chapter11 工作目录验证。
+### 41 · 2026-12-29 · 补充 GLSL Ray Trace 折射
+
+> GLSL Ray Trace没有折射效果
+
+**分析**　Compute Shader 的材质 SSBO 已包含透明度和折射率，但主循环只处理了反射分支，没有生成折射射线。
+
+**实施方案**　在 Compute Shader 中使用固定深度路径栈。每次命中后计算直接光照，并按材质透明度生成 Snell 折射射线。反射与折射同时存在时使用 Schlick 近似分配权重。路径深度限制为 5，避免递归函数和无限路径。
+
+**实际改动**　增加路径状态、介质折射率、Schlick 计算、折射方向和折射面偏移。反射路径保留当前行为，透明材质现在沿 underPoint 方向继续追踪。
+
+**验证结果**
+
+- SceneEditor Release 构建通过。
+- GLSL Compute Shader 启动编译通过。
+- Chapter11.ReflectionAndRefraction RunTest 通过，62 个断言、23 个场景。
+- 实时 OpenGL 视口未修改。
+
+**遗留问题**　未对透明球体场景做 GPU 与 CPU 的逐像素自动比较。当前 GLSL 介质栈按单个物体的折射率跟踪，复杂嵌套透明物体仍需后续扩展。

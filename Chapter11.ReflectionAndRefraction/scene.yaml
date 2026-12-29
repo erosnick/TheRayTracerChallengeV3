@@ -3,8 +3,8 @@ camera:
   horizontal_size: 1280
   vertical_size: 720
   field_of_view: 0.959931076
-  from: [0.080668509, 7.4582572, 20.1695251]
-  to: [-0.628538966, 4.66023588, 12.1278992]
+  from: [2.69858789, 10.0366459, 27.5821323]
+  to: [2.69853115, 8.16121006, 19.2465954]
   up: [0, 1, 0]
 light:
   position: [-6, 9, 6]
@@ -16,7 +16,7 @@ objects:
     diffuse: 0.899999976
     specular: 0.899999976
     shininess: 200
-    reflective: 0.25
+    reflective: 0.100000001
     transparency: 0
     refractiveIndex: 1
     pattern:
@@ -25,8 +25,8 @@ objects:
       b: [0, 0, 0]
       transform:
         - translate: [0, 0, 0]
-        - scale: [0.100000001, 1, 0.100000001]
-    size: [20, 20]
+        - scale: [0.0500000007, 1, 0.0500000007]
+    size: [100, 100]
     transform:
       - translate: [0, 0, 0]
       - scale: [1, 1, 1]
@@ -39,7 +39,54 @@ objects:
     reflective: 0
     transparency: 0
     refractiveIndex: 1
-    radius: 1
+    radius: 2
     transform:
-      - translate: [0, 0.893879652, 0]
-      - scale: [1, 1, 1]
+      - translate: [-2.9113791, 2, 3.78210568]
+      - scale: [2, 2, 2]
+  - type: plane
+    color: [0.449999988, 0.550000012, 0.649999976]
+    ambient: 0.100000001
+    diffuse: 0.899999976
+    specular: 0.899999976
+    shininess: 200
+    reflective: 0
+    transparency: 0
+    refractiveIndex: 1
+    pattern:
+      type: checkers
+      a: [1, 1, 1]
+      b: [0, 0, 0]
+      transform:
+        - translate: [0, 0, 0]
+        - scale: [0.0500000007, 1, 0.0500000007]
+    size: [100, 100]
+    transform:
+      - translate: [0, 5.0741437e-07, -10]
+      - rotate_x: 1.57079637
+      - scale: [0.999999881, 1, 1]
+  - type: sphere
+    color: [0, 0, 0]
+    ambient: 0.100000001
+    diffuse: 0.899999976
+    specular: 0.899999976
+    shininess: 200
+    reflective: 0.5
+    transparency: 0
+    refractiveIndex: 1
+    radius: 3
+    transform:
+      - translate: [3.782166, 3, 0]
+      - scale: [3, 3, 3]
+  - type: sphere
+    color: [0, 0, 0]
+    ambient: 0.100000001
+    diffuse: 0.899999976
+    specular: 0.899999976
+    shininess: 200
+    reflective: 0
+    transparency: 1
+    refractiveIndex: 1.29999995
+    radius: 2
+    transform:
+      - translate: [8.78966522, 2, 4.25938034]
+      - scale: [2, 2, 2]

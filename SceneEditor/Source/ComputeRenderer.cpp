@@ -239,6 +239,31 @@ vec3 shade(Hit hit, vec3 rayDirection)
     return color;
 }
 
+struct Path
+{
+    vec3 origin;
+    vec3 direction;
+    vec3 throughput;
+    float ior;
+    int depth;
+};
+
+float schlick(float cosine, float etaI, float etaT)
+{
+    float ratio = etaI / etaT;
+    float sineSquared = ratio * ratio * (1.0 - cosine * cosine);
+    if (sineSquared > 1.0)
+    {
+        return 1.0;
+    }
+
+    float cosineT = sqrt(1.0 - sineSquared);
+    cosine = etaI > etaT ? cosineT : cosine;
+    float normalReflectance = (etaI - etaT) / (etaI + etaT);
+    normalReflectance *= normalReflectance;
+    return normalReflectance + (1.0 - normalReflectance) * pow(1.0 - cosine, 5.0);
+}
+
 void main()
 {
     ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
@@ -251,28 +276,70 @@ void main()
     vec3 direction = normalize(uForward
         + uRight * screen.x * uHalfWidth
         + uUp * screen.y * uHalfHeight);
+    const int kMaxDepth = 5;
+    const int kMaxPaths = 64;
+    Path paths[kMaxPaths];
+    int pathCount = 1;
+    paths[0] = Path(uCameraPosition, direction, vec3(1.0), 1.0, 0);
     vec3 color = vec3(0.0);
-    vec3 throughput = vec3(1.0);
-    vec3 origin = uCameraPosition;
-    for (int bounce = 0; bounce <= 5; ++bounce)
+
+    while (pathCount > 0)
     {
+        Path path = paths[--pathCount];
         Hit hit;
-        if (!findHit(origin, direction, 1e30, hit))
+        if (!findHit(path.origin, path.direction, 1e30, hit))
         {
-            color += throughput * uBackgroundColor;
-            break;
+            color += path.throughput * uBackgroundColor;
+            continue;
         }
 
-        color += throughput * shade(hit, direction);
+        color += path.throughput * shade(hit, path.direction);
         const ObjectData object = objects[hit.objectIndex];
-        if (object.optical.x <= 0.0 || bounce == 5)
+        if (path.depth >= kMaxDepth)
         {
-            break;
+            continue;
         }
 
-        throughput *= object.optical.x;
-        direction = normalize(reflect(direction, hit.normal));
-        origin = hit.position + hit.normal * kRayEpsilon;
+        float reflectionWeight = object.optical.x;
+        float refractionWeight = object.optical.y;
+        float etaI = path.ior;
+        float etaT = 1.0;
+        if (abs(path.ior - object.optical.z) > 0.0001)
+        {
+            etaT = object.optical.z;
+        }
+
+        float cosineI = clamp(dot(-path.direction, hit.normal), 0.0, 1.0);
+        if (reflectionWeight > 0.0 && refractionWeight > 0.0)
+        {
+            float reflectance = schlick(cosineI, etaI, etaT);
+            reflectionWeight *= reflectance;
+            refractionWeight *= 1.0 - reflectance;
+        }
+
+        if (reflectionWeight > 0.0 && pathCount < kMaxPaths)
+        {
+            paths[pathCount++] = Path(
+                hit.position + hit.normal * kRayEpsilon,
+                normalize(reflect(path.direction, hit.normal)),
+                path.throughput * reflectionWeight, path.ior, path.depth + 1);
+        }
+
+        if (refractionWeight > 0.0 && pathCount < kMaxPaths)
+        {
+            float ratio = etaI / etaT;
+            float sineSquaredT = ratio * ratio * (1.0 - cosineI * cosineI);
+            if (sineSquaredT <= 1.0)
+            {
+                float cosineT = sqrt(1.0 - sineSquaredT);
+                vec3 refractionDirection = path.direction * ratio
+                    + hit.normal * (ratio * cosineI - cosineT);
+                paths[pathCount++] = Path(
+                    hit.position - hit.normal * kRayEpsilon,
+                    normalize(refractionDirection),
+                    path.throughput * refractionWeight, etaT, path.depth + 1);
+            }
+        }
     }
     color = pow(clamp(color, 0.0, 1.0), vec3(1.0 / kGamma));
     imageStore(uOutput, pixel, vec4(color, 1.0));

@@ -48,3 +48,11 @@ SCENARIO("A ray intersecting a plane from below")
     CHECK(intersections[0].t() == 1);
     CHECK(&intersections[0].object() == &plane);
 }
+
+SCENARIO("A finite plane rejects rays outside its local bounds")
+{
+    const Plane plane(0.5, 0.5);
+
+    CHECK(plane.intersect(Ray(point(0, 1, 0), vector(0, -1, 0))).size() == 1);
+    CHECK(plane.intersect(Ray(point(0.6, 1, 0), vector(0, -1, 0))).empty());
+}

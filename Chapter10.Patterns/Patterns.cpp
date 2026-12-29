@@ -94,7 +94,7 @@ Color Pattern::atShape(const Shape& shape, const Tuple& worldPoint) const
 {
     // Convert world coordinates through object space into pattern space.
     Tuple objectPoint = shape.worldToObject(worldPoint);
-    const bool plane = perlin_.enabled() && perlin_.strength() > 0 && dynamic_cast<const Plane*>(&shape);
+    const bool plane = dynamic_cast<const Plane*>(&shape) != nullptr;
     if (plane)
     {
         objectPoint = point(objectPoint.x(), 0, objectPoint.z());

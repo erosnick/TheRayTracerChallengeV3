@@ -46,7 +46,6 @@ SCENARIO("A translated plane keeps checker coordinates on its local surface")
     Plane plane;
     plane.setTransform(translation(0, 3, 0));
     CheckersPattern pattern = checkersPattern(white, black);
-    pattern.perlin().enabled() = true;
 
     CHECK(pattern.atShape(plane, point(0.25, 3, 0.25)) == white);
     CHECK(pattern.atShape(plane, point(0.25, 3, 1.25)) == black);

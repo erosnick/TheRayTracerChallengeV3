@@ -111,9 +111,20 @@ Sphere glassSphere();
 
 class Plane final : public Shape
 {
+public:
+    Plane() = default;
+    Plane(double halfWidth, double halfDepth)
+        : finite_(true), halfWidth_(halfWidth), halfDepth_(halfDepth)
+    {
+    }
+
 private:
     Tuple localNormalAt(const Tuple& localPoint) const override;
     Intersections localIntersect(const Ray& ray) const override;
+
+    bool finite_ = false;
+    double halfWidth_ = 0.5;
+    double halfDepth_ = 0.5;
 };
 
 class Triangle final : public Shape

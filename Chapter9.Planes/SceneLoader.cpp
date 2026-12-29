@@ -9,6 +9,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace raytracer
@@ -37,6 +38,9 @@ struct ObjectData
     double reflective = 0.0;
     double transparency = 0.0;
     double refractiveIndex = 1.0;
+    double planeWidth = 0.0;
+    double planeDepth = 0.0;
+    bool hasSize = false;
     Matrix<4> transform = Matrix<4>::identity();
     PatternData pattern;
     bool hasPattern = false;
@@ -96,6 +100,17 @@ Color color(const std::string& value)
     }
 
     return {values[0], values[1], values[2]};
+}
+
+std::pair<double, double> size(const std::string& value)
+{
+    const std::vector<double> values = numbers(value);
+    if (values.size() != 2)
+    {
+        throw std::runtime_error("Expected two plane dimensions");
+    }
+
+    return {values[0], values[1]};
 }
 
 double scalar(const std::string& value)
@@ -172,6 +187,13 @@ void applyObject(ObjectData& object, const std::string& key, const std::string& 
     else if (key == "refractiveIndex")
     {
         object.refractiveIndex = scalar("x:" + value);
+    }
+    else if (key == "size")
+    {
+        const auto dimensions = size(value);
+        object.planeWidth = dimensions.first;
+        object.planeDepth = dimensions.second;
+        object.hasSize = true;
     }
     else if (key == "translate" || key == "scale"
         || key == "rotate_x" || key == "rotate_y" || key == "rotate_z")
@@ -474,9 +496,15 @@ LoadedScene loadScene(const std::filesystem::path& path)
 
         if (data.type == "plane")
         {
-            Plane plane;
+            const bool finite = data.hasSize && data.planeWidth > 0 && data.planeDepth > 0;
+            Plane plane = finite
+                ? Plane(data.planeWidth * 0.5, data.planeDepth * 0.5)
+                : Plane();
             plane.setMaterial(material);
-            plane.setTransform(data.transform);
+            const auto transform = finite
+                ? data.transform * scaling(data.planeWidth, 1, data.planeDepth)
+                : data.transform;
+            plane.setTransform(transform);
             scene.world.addObject(std::move(plane));
             continue;
         }
