@@ -19,6 +19,8 @@ namespace scene_editor
         constexpr float kGridExtent = 200.0f;
         constexpr float kParallelEpsilon = 1e-6f;
         constexpr float kPi = 3.14159265358979323846f;
+        constexpr int kCubeFaceCount = 6;
+        constexpr float kCubeFieldOfView = 90.0f;
 
         constexpr char kVertexShader[] = R"(
 #version 450 core
@@ -59,6 +61,15 @@ uniform vec3 uLight;
 uniform vec3 uIntensity;
 uniform vec3 uEye;
 uniform vec4 uMaterial;
+uniform mat4 uReflectionViewProjection;
+uniform sampler2D uReflectionTexture;
+uniform bool uReflectionEnabled;
+uniform bool uReflectionPass;
+uniform float uReflective;
+uniform vec4 uClipPlane;
+uniform bool uClipEnabled;
+uniform samplerCube uCubeReflectionTexture;
+uniform bool uCubeReflectionEnabled;
 out vec4 outColor;
 
 float perlinFade(float t)
@@ -173,6 +184,11 @@ vec3 gridColor()
 
 void main()
 {
+    if (uClipEnabled && dot(uClipPlane, vec4(vWorldPosition, 1.0)) < -0.001)
+    {
+        discard;
+    }
+
     if (uGrid)
     {
         outColor = vec4(gridColor(), 1.0);
@@ -192,7 +208,33 @@ void main()
         color += vec3(uMaterial.z * pow(specular, max(uMaterial.w, 0.001)));
     }
 
-    color = pow(clamp(color * uIntensity, 0.0, 1.0), vec3(1.0 / 2.2));
+    if (uReflectionEnabled)
+    {
+        vec4 reflectionPosition = uReflectionViewProjection * vec4(vWorldPosition, 1.0);
+        if (reflectionPosition.w > 0.0)
+        {
+            vec2 reflectionUv = reflectionPosition.xy / reflectionPosition.w * 0.5 + 0.5;
+            if (all(greaterThanEqual(reflectionUv, vec2(0.0)))
+                && all(lessThanEqual(reflectionUv, vec2(1.0))))
+            {
+                color = mix(color, texture(uReflectionTexture, reflectionUv).rgb,
+                    clamp(uReflective, 0.0, 1.0));
+            }
+        }
+    }
+
+    if (uCubeReflectionEnabled)
+    {
+        vec3 reflectionDirection = reflect(-eye, normal);
+        color = mix(color, texture(uCubeReflectionTexture, reflectionDirection).rgb,
+            clamp(uReflective, 0.0, 1.0));
+    }
+
+    color *= uIntensity;
+    if (!uReflectionPass)
+    {
+        color = pow(clamp(color, 0.0, 1.0), vec3(1.0 / 2.2));
+    }
     if (uSelected)
     {
         float rim = 1.0 - smoothstep(0.0, 0.32, dot(eye, normal));
@@ -259,86 +301,238 @@ void main()
             return;
         }
 
-        glBindFramebuffer(GL_FRAMEBUFFER, framebuffer_);
-        glViewport(0, 0, width_, height_);
-        glEnable(GL_DEPTH_TEST);
         const glm::vec3 background(kCornflowerBlue[0], kCornflowerBlue[1], kCornflowerBlue[2]);
-        glClearColor(background.r, background.g, background.b, 1.0f);
-        glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+        const auto projection = camera.Projection(static_cast<float>(width_) / static_cast<float>(height_));
 
-        const glm::mat4 view = camera.View();
-        const glm::mat4 projection = camera.Projection(static_cast<float>(width_) / static_cast<float>(height_));
-        glUseProgram(program_);
-        glUniformMatrix4fv(viewLocation_, 1, GL_FALSE, &view[0][0]);
-        glUniformMatrix4fv(projectionLocation_, 1, GL_FALSE, &projection[0][0]);
-
-        glUniform3fv(eyeLocation_, 1, &camera.Position().x);
-        glUniform3fv(lightLocation_, 1, &scene.Light().Position().x);
-        glUniform3fv(intensityLocation_, 1, &scene.Light().Intensity().x);
-
-        // The reference grid never occludes real geometry.
-        const auto grid = glm::scale(glm::mat4(1.0f), glm::vec3(kGridExtent, 1.0f, kGridExtent));
-        glUniform1i(gridLocation_, GL_TRUE);
-        glUniform3fv(colorLocation_, 1, &background.x);
-        glUniformMatrix4fv(modelLocation_, 1, GL_FALSE, &grid[0][0]);
-        glBindVertexArray(plane_.vao);
-        glDepthMask(GL_FALSE);
-        glDrawElements(GL_TRIANGLES, plane_.indexCount, GL_UNSIGNED_INT, nullptr);
-        glDepthMask(GL_TRUE);
-        glUniform1i(gridLocation_, GL_FALSE);
-
-        // Give the selected object priority only at equal depth.
-        glDepthFunc(GL_LEQUAL);
-        const auto draw = [&](const SceneObject& object)
-        {
-            if (!object.Visible())
-            {
-                return;
-            }
-
-            const auto model = Model(object);
-            const auto& mesh = object.Type() == ObjectType::Sphere ? sphere_ : plane_;
-            const auto& material = object.Material();
-            glUniform4f(materialLocation_, material.Ambient(), material.Diffuse(), material.Specular(), material.Shininess());
-            glUniformMatrix4fv(modelLocation_, 1, GL_FALSE, &model[0][0]);
-            const auto inverseModel = glm::inverse(model);
-            const auto& pattern = material.Pattern();
-            const auto patternTransform = pattern.GetTransform().Matrix();
-            const auto inversePattern = glm::inverse(patternTransform);
-            const float gradientOffset = object.Type() == ObjectType::Sphere
-                ? kSphereHalfExtent : kPlaneHalfExtent;
-            const float gradientRepeats = std::abs(object.GetTransform().Scale().x);
-            glUniformMatrix4fv(inverseModelLocation_, 1, GL_FALSE, &inverseModel[0][0]);
-            glUniformMatrix4fv(inversePatternLocation_, 1, GL_FALSE, &inversePattern[0][0]);
-            glUniform1i(planeLocation_, object.Type() == ObjectType::Plane);
-            glUniform1i(patternTypeLocation_, pattern.Enabled() ? static_cast<int>(pattern.Type()) + 1 : 0);
-            glUniform3fv(patternALocation_, 1, &pattern.A().x);
-            glUniform3fv(patternBLocation_, 1, &pattern.B().x);
-            glUniform1f(gradientOffsetLocation_, gradientOffset);
-            glUniform1f(gradientRepeatsLocation_, gradientRepeats);
-            glUniformMatrix4fv(gradientTransformLocation_, 1, GL_FALSE, &patternTransform[0][0]);
-            const auto& noise = pattern.Noise();
-            glUniform4f(perlinLocation_, noise.enabled() ? 1.0f : 0.0f,
-                noise.strength(), noise.frequency(), 0.0f);
-            glUniform3fv(colorLocation_, 1, &object.Color().x);
-            glUniform1i(selectedLocation_, object.Id() == scene.SelectedId());
-            glBindVertexArray(mesh.vao);
-            glDrawElements(GL_TRIANGLES, mesh.indexCount, GL_UNSIGNED_INT, nullptr);
-        };
-
+        const SceneObject* reflectionPlane = nullptr;
         for (const auto& object : scene.Objects())
         {
-            if (object.Visible() && object.Id() != scene.SelectedId())
+            if (object.Visible() && object.Type() == ObjectType::Plane
+                && object.Material().Reflective() > 0.0f)
             {
-                draw(object);
+                reflectionPlane = &object;
+                break;
             }
         }
-        if (const auto* selected = scene.Find(scene.SelectedId()); selected && selected->Visible())
-        {
-            draw(*selected);
-        }
-        glDepthFunc(GL_LESS);
 
+        const SceneObject* cubeSphere = nullptr;
+        for (const auto& object : scene.Objects())
+        {
+            if (object.Visible() && object.Type() == ObjectType::Sphere
+                && object.Material().Reflective() > 0.0f)
+            {
+                cubeSphere = &object;
+                break;
+            }
+        }
+        const glm::vec3 cubeCenter = cubeSphere
+            ? glm::vec3(Model(*cubeSphere) * glm::vec4(0.0f, 0.0f, 0.0f, 1.0f))
+            : glm::vec3(0.0f);
+        const bool hasCubeReflection = cubeSphere && cubeReflectionFramebuffer_ != 0;
+
+        glm::mat4 reflectionViewProjection(1.0f);
+        glm::vec4 clipPlane(0.0f);
+        glm::vec3 reflectionEye(0.0f);
+        bool hasReflection = false;
+        if (reflectionPlane)
+        {
+            const auto planeModel = Model(*reflectionPlane);
+            const auto inversePlane = glm::inverse(planeModel);
+            const auto planePoint = glm::vec3(planeModel * glm::vec4(0.0f, 0.0f, 0.0f, 1.0f));
+            auto planeNormal = glm::normalize(glm::mat3(glm::transpose(inversePlane))
+                * glm::vec3(0.0f, 1.0f, 0.0f));
+            if (glm::dot(camera.Position() - planePoint, planeNormal) < 0.0f)
+            {
+                planeNormal = -planeNormal;
+            }
+            const auto reflectPoint = [&](const glm::vec3& point)
+            {
+                return point - 2.0f * glm::dot(point - planePoint, planeNormal) * planeNormal;
+            };
+            reflectionEye = reflectPoint(camera.Position());
+            const auto reflectionTarget = reflectPoint(camera.Target());
+            const auto reflectionUp = glm::normalize(camera.Up()
+                - 2.0f * glm::dot(camera.Up(), planeNormal) * planeNormal);
+            if (glm::length(reflectionTarget - reflectionEye) > kParallelEpsilon
+                && glm::length(glm::cross(reflectionTarget - reflectionEye, reflectionUp)) > kParallelEpsilon)
+            {
+                const auto reflectionView = glm::lookAt(reflectionEye, reflectionTarget, reflectionUp);
+                reflectionViewProjection = projection * reflectionView;
+                clipPlane = glm::vec4(planeNormal, -glm::dot(planeNormal, planePoint));
+                hasReflection = reflectionFramebuffer_ != 0;
+            }
+        }
+
+        glUseProgram(program_);
+        glUniform3fv(lightLocation_, 1, &scene.Light().Position().x);
+        glUniform3fv(intensityLocation_, 1, &scene.Light().Intensity().x);
+        glUniformMatrix4fv(reflectionViewProjectionLocation_, 1, GL_FALSE, &reflectionViewProjection[0][0]);
+        glUniform1i(reflectionTextureLocation_, 0);
+        glUniform1i(cubeReflectionTextureLocation_, 1);
+
+        const auto drawScene = [&](const glm::mat4& view, const glm::mat4& drawProjection,
+                                   const glm::vec3& eye, bool auxiliaryPass, bool clipPass,
+                                   std::uint64_t excludedId)
+        {
+            glUniformMatrix4fv(viewLocation_, 1, GL_FALSE, &view[0][0]);
+            glUniformMatrix4fv(projectionLocation_, 1, GL_FALSE, &drawProjection[0][0]);
+            glUniform3fv(eyeLocation_, 1, &eye.x);
+            glUniform1i(reflectionPassLocation_, auxiliaryPass);
+            glUniform1i(clipEnabledLocation_, clipPass && hasReflection);
+            glUniform4fv(clipPlaneLocation_, 1, &clipPlane.x);
+
+            if (!auxiliaryPass)
+            {
+                const auto grid = glm::scale(glm::mat4(1.0f), glm::vec3(kGridExtent, 1.0f, kGridExtent));
+                glUniform1i(gridLocation_, GL_TRUE);
+                glUniform1i(reflectionEnabledLocation_, GL_FALSE);
+                glUniform1i(cubeReflectionEnabledLocation_, GL_FALSE);
+                glUniform1f(reflectiveLocation_, 0.0f);
+                glUniform3fv(colorLocation_, 1, &background.x);
+                glUniformMatrix4fv(modelLocation_, 1, GL_FALSE, &grid[0][0]);
+                glBindVertexArray(plane_.vao);
+                glDepthMask(GL_FALSE);
+                glDrawElements(GL_TRIANGLES, plane_.indexCount, GL_UNSIGNED_INT, nullptr);
+                glDepthMask(GL_TRUE);
+                glUniform1i(gridLocation_, GL_FALSE);
+            }
+
+            glDepthFunc(GL_LEQUAL);
+            const auto draw = [&](const SceneObject& object)
+            {
+                if (!object.Visible() || (auxiliaryPass && object.Id() == excludedId))
+                {
+                    return;
+                }
+
+                const auto model = Model(object);
+                const auto& mesh = object.Type() == ObjectType::Sphere ? sphere_ : plane_;
+                const auto& material = object.Material();
+                glUniform4f(materialLocation_, material.Ambient(), material.Diffuse(), material.Specular(), material.Shininess());
+                glUniformMatrix4fv(modelLocation_, 1, GL_FALSE, &model[0][0]);
+                const auto inverseModel = glm::inverse(model);
+                const auto& pattern = material.Pattern();
+                const auto patternTransform = pattern.GetTransform().Matrix();
+                const auto inversePattern = glm::inverse(patternTransform);
+                const float gradientOffset = object.Type() == ObjectType::Sphere
+                    ? kSphereHalfExtent : kPlaneHalfExtent;
+                const float gradientRepeats = std::abs(object.GetTransform().Scale().x);
+                glUniformMatrix4fv(inverseModelLocation_, 1, GL_FALSE, &inverseModel[0][0]);
+                glUniformMatrix4fv(inversePatternLocation_, 1, GL_FALSE, &inversePattern[0][0]);
+                glUniform1i(planeLocation_, object.Type() == ObjectType::Plane);
+                glUniform1i(patternTypeLocation_, pattern.Enabled() ? static_cast<int>(pattern.Type()) + 1 : 0);
+                glUniform3fv(patternALocation_, 1, &pattern.A().x);
+                glUniform3fv(patternBLocation_, 1, &pattern.B().x);
+                glUniform1f(gradientOffsetLocation_, gradientOffset);
+                glUniform1f(gradientRepeatsLocation_, gradientRepeats);
+                glUniformMatrix4fv(gradientTransformLocation_, 1, GL_FALSE, &patternTransform[0][0]);
+                const auto& noise = pattern.Noise();
+                glUniform4f(perlinLocation_, noise.enabled() ? 1.0f : 0.0f,
+                    noise.strength(), noise.frequency(), 0.0f);
+                glUniform3fv(colorLocation_, 1, &object.Color().x);
+                const bool objectReflection = !auxiliaryPass && hasReflection
+                    && reflectionPlane && object.Id() == reflectionPlane->Id();
+                const bool objectCubeReflection = !auxiliaryPass && hasCubeReflection
+                    && cubeSphere && object.Id() == cubeSphere->Id();
+                glUniform1i(reflectionEnabledLocation_, objectReflection);
+                glUniform1i(cubeReflectionEnabledLocation_, objectCubeReflection);
+                glUniform1f(reflectiveLocation_, objectReflection || objectCubeReflection
+                    ? material.Reflective() : 0.0f);
+                glUniform1i(selectedLocation_, !auxiliaryPass && object.Id() == scene.SelectedId());
+                glBindVertexArray(mesh.vao);
+                glDrawElements(GL_TRIANGLES, mesh.indexCount, GL_UNSIGNED_INT, nullptr);
+            };
+
+            for (const auto& object : scene.Objects())
+            {
+                if (auxiliaryPass || object.Id() != scene.SelectedId())
+                {
+                    draw(object);
+                }
+            }
+            if (!auxiliaryPass)
+            {
+                if (const auto* selected = scene.Find(scene.SelectedId()); selected && selected->Visible())
+                {
+                    draw(*selected);
+                }
+            }
+            glDepthFunc(GL_LESS);
+        };
+
+        glEnable(GL_DEPTH_TEST);
+        if (hasReflection)
+        {
+            glBindFramebuffer(GL_FRAMEBUFFER, reflectionFramebuffer_);
+            glViewport(0, 0, width_, height_);
+            glClearColor(background.r, background.g, background.b, 1.0f);
+            glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+            glActiveTexture(GL_TEXTURE0);
+            glBindTexture(GL_TEXTURE_2D, 0);
+            const auto planeModel = Model(*reflectionPlane);
+            const auto planePoint = glm::vec3(planeModel * glm::vec4(0.0f, 0.0f, 0.0f, 1.0f));
+            auto planeNormal = glm::normalize(glm::mat3(glm::transpose(glm::inverse(planeModel)))
+                * glm::vec3(0.0f, 1.0f, 0.0f));
+            if (glm::dot(camera.Position() - planePoint, planeNormal) < 0.0f)
+            {
+                planeNormal = -planeNormal;
+            }
+            const auto reflectPoint = [&](const glm::vec3& point)
+            {
+                return point - 2.0f * glm::dot(point - planePoint, planeNormal) * planeNormal;
+            };
+            const auto reflectedTarget = reflectPoint(camera.Target());
+            const auto reflectedUp = glm::normalize(camera.Up()
+                - 2.0f * glm::dot(camera.Up(), planeNormal) * planeNormal);
+            drawScene(glm::lookAt(reflectionEye, reflectedTarget, reflectedUp), projection,
+                      reflectionEye, true, true, reflectionPlane->Id());
+        }
+
+        if (hasCubeReflection)
+        {
+            const int cubeSize = std::min(width_, height_);
+            const auto cubeProjection = glm::perspective(glm::radians(kCubeFieldOfView),
+                1.0f, kNearPlane, kFarPlane);
+            constexpr glm::vec3 directions[] = {
+                {1.0f, 0.0f, 0.0f}, {-1.0f, 0.0f, 0.0f},
+                {0.0f, 1.0f, 0.0f}, {0.0f, -1.0f, 0.0f},
+                {0.0f, 0.0f, 1.0f}, {0.0f, 0.0f, -1.0f}
+            };
+            constexpr glm::vec3 ups[] = {
+                {0.0f, -1.0f, 0.0f}, {0.0f, -1.0f, 0.0f},
+                {0.0f, 0.0f, 1.0f}, {0.0f, 0.0f, -1.0f},
+                {0.0f, -1.0f, 0.0f}, {0.0f, -1.0f, 0.0f}
+            };
+            glActiveTexture(GL_TEXTURE0);
+            glBindTexture(GL_TEXTURE_2D, 0);
+            glActiveTexture(GL_TEXTURE1);
+            glBindTexture(GL_TEXTURE_CUBE_MAP, 0);
+            for (int face = 0; face < kCubeFaceCount; ++face)
+            {
+                glBindFramebuffer(GL_FRAMEBUFFER, cubeReflectionFramebuffer_);
+                glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
+                    GL_TEXTURE_CUBE_MAP_POSITIVE_X + face, cubeReflectionTexture_, 0);
+                glViewport(0, 0, cubeSize, cubeSize);
+                glClearColor(background.r, background.g, background.b, 1.0f);
+                glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+                const auto view = glm::lookAt(cubeCenter, cubeCenter + directions[face], ups[face]);
+                drawScene(view, cubeProjection, cubeCenter, true, false, cubeSphere->Id());
+            }
+        }
+
+        glBindFramebuffer(GL_FRAMEBUFFER, framebuffer_);
+        glViewport(0, 0, width_, height_);
+        glClearColor(background.r, background.g, background.b, 1.0f);
+        glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+        glActiveTexture(GL_TEXTURE0);
+        glBindTexture(GL_TEXTURE_2D, reflectionTexture_);
+        glActiveTexture(GL_TEXTURE1);
+        glBindTexture(GL_TEXTURE_CUBE_MAP, cubeReflectionTexture_);
+        drawScene(camera.View(), projection, camera.Position(), false, false, 0);
+        glActiveTexture(GL_TEXTURE0);
+        glBindTexture(GL_TEXTURE_2D, 0);
+        glActiveTexture(GL_TEXTURE1);
+        glBindTexture(GL_TEXTURE_CUBE_MAP, 0);
         glBindVertexArray(0);
         glUseProgram(0);
         glBindFramebuffer(GL_FRAMEBUFFER, 0);
@@ -485,6 +679,15 @@ void main()
         eyeLocation_ = glGetUniformLocation(program_, "uEye");
         materialLocation_ = glGetUniformLocation(program_, "uMaterial");
         gridLocation_ = glGetUniformLocation(program_, "uGrid");
+        reflectionViewProjectionLocation_ = glGetUniformLocation(program_, "uReflectionViewProjection");
+        reflectionEnabledLocation_ = glGetUniformLocation(program_, "uReflectionEnabled");
+        reflectionPassLocation_ = glGetUniformLocation(program_, "uReflectionPass");
+        reflectionTextureLocation_ = glGetUniformLocation(program_, "uReflectionTexture");
+        reflectiveLocation_ = glGetUniformLocation(program_, "uReflective");
+        clipPlaneLocation_ = glGetUniformLocation(program_, "uClipPlane");
+        clipEnabledLocation_ = glGetUniformLocation(program_, "uClipEnabled");
+        cubeReflectionEnabledLocation_ = glGetUniformLocation(program_, "uCubeReflectionEnabled");
+        cubeReflectionTextureLocation_ = glGetUniformLocation(program_, "uCubeReflectionTexture");
         return true;
     }
 
@@ -564,14 +767,77 @@ void main()
         glBindRenderbuffer(GL_RENDERBUFFER, depthBuffer_);
         glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH24_STENCIL8, width, height);
         glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_RENDERBUFFER, depthBuffer_);
+        glDrawBuffer(GL_COLOR_ATTACHMENT0);
+        glReadBuffer(GL_COLOR_ATTACHMENT0);
 
         const bool complete = glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
-        glBindFramebuffer(GL_FRAMEBUFFER, 0);
         if (!complete)
         {
+            glBindFramebuffer(GL_FRAMEBUFFER, 0);
             error = "OpenGL framebuffer 创建失败";
             DeleteFramebuffer();
             return false;
+        }
+
+        glGenFramebuffers(1, &reflectionFramebuffer_);
+        glBindFramebuffer(GL_FRAMEBUFFER, reflectionFramebuffer_);
+        glGenTextures(1, &reflectionTexture_);
+        glBindTexture(GL_TEXTURE_2D, reflectionTexture_);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, reflectionTexture_, 0);
+
+        glGenRenderbuffers(1, &reflectionDepthBuffer_);
+        glBindRenderbuffer(GL_RENDERBUFFER, reflectionDepthBuffer_);
+        glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH24_STENCIL8, width, height);
+        glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT,
+                                  GL_RENDERBUFFER, reflectionDepthBuffer_);
+        glDrawBuffer(GL_COLOR_ATTACHMENT0);
+        glReadBuffer(GL_COLOR_ATTACHMENT0);
+
+        const bool reflectionComplete = glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+        if (!reflectionComplete)
+        {
+            error = "OpenGL reflection framebuffer 创建失败";
+            DeleteReflectionFbo();
+        }
+
+        glGenFramebuffers(1, &cubeReflectionFramebuffer_);
+        glBindFramebuffer(GL_FRAMEBUFFER, cubeReflectionFramebuffer_);
+        glGenTextures(1, &cubeReflectionTexture_);
+        glBindTexture(GL_TEXTURE_CUBE_MAP, cubeReflectionTexture_);
+        const int cubeSize = std::min(width, height);
+        for (int face = 0; face < kCubeFaceCount; ++face)
+        {
+            glTexImage2D(GL_TEXTURE_CUBE_MAP_POSITIVE_X + face, 0, GL_RGBA8,
+                cubeSize, cubeSize, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+        }
+        glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_WRAP_R, GL_CLAMP_TO_EDGE);
+
+        glGenRenderbuffers(1, &cubeReflectionDepthBuffer_);
+        glBindRenderbuffer(GL_RENDERBUFFER, cubeReflectionDepthBuffer_);
+        glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH24_STENCIL8, cubeSize, cubeSize);
+        glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT,
+            GL_RENDERBUFFER, cubeReflectionDepthBuffer_);
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
+            GL_TEXTURE_CUBE_MAP_POSITIVE_X, cubeReflectionTexture_, 0);
+        glDrawBuffer(GL_COLOR_ATTACHMENT0);
+        glReadBuffer(GL_COLOR_ATTACHMENT0);
+
+        const bool cubeComplete = glCheckFramebufferStatus(GL_FRAMEBUFFER)
+            == GL_FRAMEBUFFER_COMPLETE;
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        if (!cubeComplete)
+        {
+            error = "OpenGL cubemap framebuffer 创建失败";
+            DeleteCubeReflectionFbo();
         }
         width_ = width;
         height_ = height;
@@ -596,6 +862,8 @@ void main()
 
     void Renderer::DeleteFramebuffer()
     {
+        DeleteCubeReflectionFbo();
+        DeleteReflectionFbo();
         if (depthBuffer_ != 0)
         {
             glDeleteRenderbuffers(1, &depthBuffer_);
@@ -613,6 +881,44 @@ void main()
         }
         width_ = 0;
         height_ = 0;
+    }
+
+    void Renderer::DeleteReflectionFbo()
+    {
+        if (reflectionDepthBuffer_ != 0)
+        {
+            glDeleteRenderbuffers(1, &reflectionDepthBuffer_);
+            reflectionDepthBuffer_ = 0;
+        }
+        if (reflectionTexture_ != 0)
+        {
+            glDeleteTextures(1, &reflectionTexture_);
+            reflectionTexture_ = 0;
+        }
+        if (reflectionFramebuffer_ != 0)
+        {
+            glDeleteFramebuffers(1, &reflectionFramebuffer_);
+            reflectionFramebuffer_ = 0;
+        }
+    }
+
+    void Renderer::DeleteCubeReflectionFbo()
+    {
+        if (cubeReflectionDepthBuffer_ != 0)
+        {
+            glDeleteRenderbuffers(1, &cubeReflectionDepthBuffer_);
+            cubeReflectionDepthBuffer_ = 0;
+        }
+        if (cubeReflectionTexture_ != 0)
+        {
+            glDeleteTextures(1, &cubeReflectionTexture_);
+            cubeReflectionTexture_ = 0;
+        }
+        if (cubeReflectionFramebuffer_ != 0)
+        {
+            glDeleteFramebuffers(1, &cubeReflectionFramebuffer_);
+            cubeReflectionFramebuffer_ = 0;
+        }
     }
 
     void Renderer::DeleteMesh(Mesh& mesh)

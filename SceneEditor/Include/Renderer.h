@@ -42,6 +42,8 @@ namespace scene_editor
         bool CreateFramebuffer(int width, int height, std::string& error);
         bool Compile(GLuint shader, const char* source, std::string& error);
         void DeleteFramebuffer();
+        void DeleteReflectionFbo();
+        void DeleteCubeReflectionFbo();
         void DeleteMesh(Mesh& mesh);
 
         GLuint program_ = 0;
@@ -65,11 +67,26 @@ namespace scene_editor
         GLint eyeLocation_ = -1;
         GLint materialLocation_ = -1;
         GLint gridLocation_ = -1;
+        GLint reflectionViewProjectionLocation_ = -1;
+        GLint reflectionEnabledLocation_ = -1;
+        GLint reflectionPassLocation_ = -1;
+        GLint reflectionTextureLocation_ = -1;
+        GLint reflectiveLocation_ = -1;
+        GLint clipPlaneLocation_ = -1;
+        GLint clipEnabledLocation_ = -1;
+        GLint cubeReflectionEnabledLocation_ = -1;
+        GLint cubeReflectionTextureLocation_ = -1;
         Mesh sphere_;
         Mesh plane_;
         GLuint colorTexture_ = 0;
         GLuint depthBuffer_ = 0;
         GLuint framebuffer_ = 0;
+        GLuint reflectionTexture_ = 0;
+        GLuint reflectionDepthBuffer_ = 0;
+        GLuint reflectionFramebuffer_ = 0;
+        GLuint cubeReflectionTexture_ = 0;
+        GLuint cubeReflectionDepthBuffer_ = 0;
+        GLuint cubeReflectionFramebuffer_ = 0;
         int width_ = 0;
         int height_ = 0;
     };

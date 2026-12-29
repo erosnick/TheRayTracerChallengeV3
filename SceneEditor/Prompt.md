@@ -1290,6 +1290,48 @@ extId`。
 - SceneEditor 启动 3 秒未退出。
 - `git diff --check` 通过。
 
+### 49 · 2026-12-29 · 修复反射辅助 FBO 失败导致主视口不可用
+
+> 截图显示 `Viewport framebuffer unavailable`。
+
+**实施**　主视口、平面反射和 Cubemap 使用独立的 FBO 清理路径。辅助 FBO 创建失败时只释放对应纹理、深度缓冲和 FBO，保留主视口颜色纹理。为三个 FBO 显式设置颜色读写附件。Cubemap 面和深度缓冲使用 `min(width, height)` 的正方形尺寸，避免非正方形 Cubemap 不完整。
+
+**验证**
+
+- SceneEditor Release 构建通过，0 个警告、0 个错误。
+- 启动窗口截图中主视口正常显示，未出现 `Viewport framebuffer unavailable`。
+- `git diff --check` 通过。
+
+**范围说明**　若驱动不支持某个辅助反射 FBO，主视口仍可渲染，对应反射功能会被跳过。
+
+### 47 · 2026-12-29 · OpenGL 平面反射
+
+> 先实现平面反射。
+
+**实施**　栅格 Renderer 为第一个可见且 `reflective > 0` 的平面创建镜像摄像机和反射颜色纹理。反射通道使用独立深度缓冲和帧缓冲，按平面方程裁剪平面背后的物体，并排除反射平面自身。主视口在平面着色时采样反射纹理，按材质 `reflective` 混合局部光照和反射颜色。反射通道关闭二次反射，避免递归。
+
+**验证**
+
+- SceneEditor Release 构建通过，0 个警告、0 个错误。
+- SceneEditor 启动和 Shader 初始化检查通过。
+- `git diff --check` 通过。
+
+**范围说明**　当前只处理第一个可见的反射平面，多个反射平面之间不会互相反射。实时 GLSL Ray Trace 视口保持原有实现。
+
+### 48 · 2026-12-29 · 单个球体动态 Cubemap 反射
+
+> 先加入单个球体动态 Cubemap。
+
+**实施**　Renderer 为第一个可见且 `reflective > 0` 的球体创建动态 Cubemap。每帧以球心为中心渲染六个 90 度视图，使用独立 Cubemap 帧缓冲和深度缓冲，并排除球体自身。主视口在球体片元中根据世界空间法线计算反射向量，采样 Cubemap，再按 `reflective` 混合局部光照。
+
+**验证**
+
+- SceneEditor Release 构建通过，0 个警告、0 个错误。
+- SceneEditor 启动和 OpenGL 资源初始化检查通过。
+- `git diff --check` 通过。
+
+**范围说明**　当前只更新第一个反射球体。球体之间不会互相反射，反射球体仍不参与自身 Cubemap。Fresnel 和球体折射暂未加入。
+
 **范围说明**　Chapter11 CPU Ray Trace 暂不读取 `visible` 字段，后续需要时再扩展 CPU 场景对象模型。
 
 ### 46 · 2026-12-29 · 优化显隐和改名交互

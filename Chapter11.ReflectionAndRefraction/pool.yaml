@@ -3,14 +3,16 @@ camera:
   horizontal_size: 1280
   vertical_size: 720
   field_of_view: 0.959931076
-  from: [-4.06833553, 30.2675533, 87.5165558]
-  to: [-4.17083693, 27.7244873, 79.3604279]
+  from: [-23.9844837, 27.4163876, 95.8610382]
+  to: [-23.3770294, 24.5930405, 87.8199081]
   up: [0, 1, 0]
 light:
   position: [-6, 25.993269, 6]
   intensity: [1, 1, 1]
 objects:
   - type: plane
+    name: Plane 1
+    visible: true
     color: [1, 1, 1]
     ambient: 0.100000001
     diffuse: 0.899999976
@@ -21,8 +23,8 @@ objects:
     refractiveIndex: 1
     pattern:
       type: checkers
-      a: [1, 1, 1]
-      b: [0, 0, 0]
+      a: [0.0736839548, 0.686832726, 0.0366636701]
+      b: [0.790035605, 0.262591481, 0.0140575739]
       transform:
         - translate: [0, 0, 0]
         - scale: [0.0500000007, 1, 0.0500000007]
@@ -31,6 +33,8 @@ objects:
       - translate: [0, 0, 0]
       - scale: [1, 1, 1]
   - type: plane
+    name: Plane 2
+    visible: true
     color: [1, 1, 1]
     ambient: 0.100000001
     diffuse: 0.899999976
@@ -42,7 +46,7 @@ objects:
     pattern:
       type: checkers
       a: [1, 1, 1]
-      b: [0, 0, 0]
+      b: [0.733096123, 0.733096123, 0.733096123]
       transform:
         - translate: [0, 0, 0]
         - scale: [0.0500000007, 1, 0.0500000007]
@@ -50,8 +54,10 @@ objects:
     transform:
       - translate: [0, 5.88122703e-07, -30]
       - rotate_x: 1.57079637
-      - scale: [0.999999821, 1, 1]
+      - scale: [0.999999762, 1, 1]
   - type: plane
+    name: Plane 3
+    visible: true
     color: [1, 1, 1]
     ambient: 0.00999999978
     diffuse: 0.00999999978
@@ -59,8 +65,8 @@ objects:
     shininess: 300
     reflective: 1
     transparency: 0.899999976
-    refractiveIndex: 1
+    refractiveIndex: 1.33000004
     size: [100, 100]
     transform:
-      - translate: [0, 5.0723877, 0]
+      - translate: [0, 4.89209318, 0]
       - scale: [1, 1, 1]
