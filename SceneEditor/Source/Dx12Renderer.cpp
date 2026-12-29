@@ -109,14 +109,73 @@ VertexOutput VSMain(VertexInput input)
     return output;
 }
 
-float3 PerlinPoint(float3 inputCoord)
+static const int kPerlinPermutation[256] = {151,160,137,91,90,15,131,13,201,95,96,53,194,233,7,225,140,36,103,30,69,142,8,99,37,240,21,10,23,190,6,148,247,120,234,75,0,26,197,62,94,252,219,203,117,35,11,32,57,177,33,88,237,149,56,87,174,20,125,136,171,168,68,175,74,165,71,134,139,48,27,166,77,146,158,231,83,111,229,122,60,211,133,230,220,105,92,41,55,46,245,40,244,102,143,54,65,25,63,161,1,216,80,73,209,76,132,187,208,89,18,169,200,196,135,130,116,188,159,86,164,100,109,198,173,186,3,64,52,217,226,250,124,123,5,202,38,147,118,126,255,82,85,212,207,206,59,227,47,16,58,17,182,189,28,42,223,183,170,213,119,248,152,2,44,154,163,70,221,153,101,155,167,43,172,9,129,22,39,253,19,98,108,110,79,113,224,232,178,185,112,104,218,246,97,228,251,34,242,193,238,210,144,12,191,179,162,241,81,51,145,235,249,14,239,107,49,192,214,31,181,199,106,157,184,84,204,176,115,121,50,45,127,4,150,254,138,236,205,93,222,114,67,29,24,72,243,141,128,195,78,66,215,61,156,180};
+
+int PerlinIndex(int value)
 {
-    if (uPatternData.z < 0.5 || uPatternData.w == 0.0)
+    const int wrapped = value % 256;
+    return wrapped < 0 ? wrapped + 256 : wrapped;
+}
+
+int PerlinPerm(int value)
+{
+    return kPerlinPermutation[PerlinIndex(value)];
+}
+
+float PerlinFade(float value)
+{
+    return value * value * value * (value * (value * 6.0 - 15.0) + 10.0);
+}
+
+float PerlinGradient(int hash, float3 delta)
+{
+    const int gradient = hash & 15;
+    const float u = gradient < 8 ? delta.x : delta.y;
+    const float v = gradient < 4
+        ? delta.y : (gradient == 12 || gradient == 14 ? delta.x : delta.z);
+    return ((gradient & 1) != 0 ? -u : u)
+        + ((gradient & 2) != 0 ? -v : v);
+}
+
+float PerlinNoise(float3 sampleCoord)
+{
+    const int3 cell = (int3)floor(sampleCoord);
+    const float3 delta = sampleCoord - floor(sampleCoord);
+    const float3 fade = float3(PerlinFade(delta.x), PerlinFade(delta.y),
+        PerlinFade(delta.z));
+    float values[2][2][2];
+    for (int z = 0; z < 2; ++z)
+    {
+        for (int y = 0; y < 2; ++y)
+        {
+            for (int x = 0; x < 2; ++x)
+            {
+                const int hash = PerlinPerm(PerlinPerm(PerlinPerm(cell.x + x)
+                    + cell.y + y) + cell.z + z);
+                values[x][y][z] = PerlinGradient(hash,
+                    delta - float3(x, y, z));
+            }
+        }
+    }
+    const float x00 = lerp(values[0][0][0], values[1][0][0], fade.x);
+    const float x10 = lerp(values[0][1][0], values[1][1][0], fade.x);
+    const float x01 = lerp(values[0][0][1], values[1][0][1], fade.x);
+    const float x11 = lerp(values[0][1][1], values[1][1][1], fade.x);
+    return lerp(lerp(x00, x10, fade.y), lerp(x01, x11, fade.y), fade.z);
+}
+
+float3 PerlinOffset(float3 inputCoord, float enabled, float strength, float frequency)
+{
+    if (enabled < 0.5 || strength == 0.0)
     {
         return inputCoord;
     }
-    return inputCoord;
+    const float3 sampleCoord = inputCoord * frequency;
+    return inputCoord + float3(PerlinNoise(sampleCoord),
+        PerlinNoise(sampleCoord + float3(0.0, 0.0, 151.0)),
+        PerlinNoise(sampleCoord + float3(0.0, 0.0, 160.0))) * strength;
 }
+
 
 float3 PatternColor(float3 objectPosition)
 {
@@ -131,7 +190,8 @@ float3 PatternColor(float3 objectPosition)
     {
         patternPoint.y = 0.0;
     }
-    patternPoint = PerlinPoint(patternPoint);
+    patternPoint = PerlinOffset(patternPoint, uPatternData.z, uPatternData.w,
+        uPatternB.w);
 
     if (patternType == 1)
     {
@@ -140,8 +200,10 @@ float3 PatternColor(float3 objectPosition)
     if (patternType == 2)
     {
         const float offset = isPlane ? 0.5 : 1.0;
-        const float3 gradientPoint = mul(uPatternTransform,
+        float3 gradientPoint = mul(uPatternTransform,
             float4(objectPosition + float3(offset, 0.0, 0.0), 1.0)).xyz;
+        gradientPoint = PerlinOffset(gradientPoint, uPatternData.z,
+            uPatternData.w, uPatternB.w);
         return lerp(uPatternA.rgb, uPatternB.rgb,
             frac(gradientPoint.x * uPatternA.w));
     }
@@ -337,6 +399,74 @@ bool Blocked(float3 origin, float3 direction, float maxDistance)
     return distance < maxDistance;
 }
 
+static const int kPerlinPermutation[256] = {151,160,137,91,90,15,131,13,201,95,96,53,194,233,7,225,140,36,103,30,69,142,8,99,37,240,21,10,23,190,6,148,247,120,234,75,0,26,197,62,94,252,219,203,117,35,11,32,57,177,33,88,237,149,56,87,174,20,125,136,171,168,68,175,74,165,71,134,139,48,27,166,77,146,158,231,83,111,229,122,60,211,133,230,220,105,92,41,55,46,245,40,244,102,143,54,65,25,63,161,1,216,80,73,209,76,132,187,208,89,18,169,200,196,135,130,116,188,159,86,164,100,109,198,173,186,3,64,52,217,226,250,124,123,5,202,38,147,118,126,255,82,85,212,207,206,59,227,47,16,58,17,182,189,28,42,223,183,170,213,119,248,152,2,44,154,163,70,221,153,101,155,167,43,172,9,129,22,39,253,19,98,108,110,79,113,224,232,178,185,112,104,218,246,97,228,251,34,242,193,238,210,144,12,191,179,162,241,81,51,145,235,249,14,239,107,49,192,214,31,181,199,106,157,184,84,204,176,115,121,50,45,127,4,150,254,138,236,205,93,222,114,67,29,24,72,243,141,128,195,78,66,215,61,156,180};
+
+int PerlinIndex(int value)
+{
+    const int wrapped = value % 256;
+    return wrapped < 0 ? wrapped + 256 : wrapped;
+}
+
+int PerlinPerm(int value)
+{
+    return kPerlinPermutation[PerlinIndex(value)];
+}
+
+float PerlinFade(float value)
+{
+    return value * value * value * (value * (value * 6.0 - 15.0) + 10.0);
+}
+
+float PerlinGradient(int hash, float3 delta)
+{
+    const int gradient = hash & 15;
+    const float u = gradient < 8 ? delta.x : delta.y;
+    const float v = gradient < 4
+        ? delta.y : (gradient == 12 || gradient == 14 ? delta.x : delta.z);
+    return ((gradient & 1) != 0 ? -u : u)
+        + ((gradient & 2) != 0 ? -v : v);
+}
+
+float PerlinNoise(float3 sampleCoord)
+{
+    const int3 cell = (int3)floor(sampleCoord);
+    const float3 delta = sampleCoord - floor(sampleCoord);
+    const float3 fade = float3(PerlinFade(delta.x), PerlinFade(delta.y),
+        PerlinFade(delta.z));
+    float values[2][2][2];
+    for (int z = 0; z < 2; ++z)
+    {
+        for (int y = 0; y < 2; ++y)
+        {
+            for (int x = 0; x < 2; ++x)
+            {
+                const int hash = PerlinPerm(PerlinPerm(PerlinPerm(cell.x + x)
+                    + cell.y + y) + cell.z + z);
+                values[x][y][z] = PerlinGradient(hash,
+                    delta - float3(x, y, z));
+            }
+        }
+    }
+    const float x00 = lerp(values[0][0][0], values[1][0][0], fade.x);
+    const float x10 = lerp(values[0][1][0], values[1][1][0], fade.x);
+    const float x01 = lerp(values[0][0][1], values[1][0][1], fade.x);
+    const float x11 = lerp(values[0][1][1], values[1][1][1], fade.x);
+    return lerp(lerp(x00, x10, fade.y), lerp(x01, x11, fade.y), fade.z);
+}
+
+float3 PerlinOffset(float3 inputCoord, float enabled, float strength, float frequency)
+{
+    if (enabled < 0.5 || strength == 0.0)
+    {
+        return inputCoord;
+    }
+    const float3 sampleCoord = inputCoord * frequency;
+    return inputCoord + float3(PerlinNoise(sampleCoord),
+        PerlinNoise(sampleCoord + float3(0.0, 0.0, 151.0)),
+        PerlinNoise(sampleCoord + float3(0.0, 0.0, 160.0))) * strength;
+}
+
+
 float3 PatternColor(RayObject object, float3 worldPosition)
 {
     const bool isPlane = floor(object.patternData.y / 4.0) > 0.5;
@@ -352,6 +482,8 @@ float3 PatternColor(RayObject object, float3 worldPosition)
     {
         patternCoord.y = 0.0;
     }
+    patternCoord = PerlinOffset(patternCoord, object.patternData.z,
+        object.patternData.w, object.patternB.w);
 
     if (patternType == 1)
     {
@@ -361,8 +493,10 @@ float3 PatternColor(RayObject object, float3 worldPosition)
     if (patternType == 2)
     {
         const float offset = isPlane ? 0.5 : 1.0;
-        const float3 gradientCoord = mul(object.patternTransform,
+        float3 gradientCoord = mul(object.patternTransform,
             float4(localSurface + float3(offset, 0.0, 0.0), 1.0)).xyz;
+        gradientCoord = PerlinOffset(gradientCoord, object.patternData.z,
+            object.patternData.w, object.patternB.w);
         return lerp(object.patternA.rgb, object.patternB.rgb,
             frac(gradientCoord.x * object.patternA.w));
     }
@@ -1498,7 +1632,7 @@ void ClosestHit(inout RayPayload payload, HitAttributes attributes)
                 glm::vec4(pattern.A(), gradientRepeats),
                 glm::vec4(pattern.B(), noise.frequency()),
                 glm::vec4(pattern.Enabled() ? 1.0f : 0.0f,
-                    static_cast<float>(pattern.Type())
+                    static_cast<float>(pattern.Type()) + 1.0f
                         + (object.Type() == ObjectType::Plane ? 4.0f : 0.0f),
                     noise.enabled() ? 1.0f : 0.0f, noise.strength())
             });
@@ -1652,7 +1786,7 @@ void ClosestHit(inout RayPayload payload, HitAttributes attributes)
             glm::vec4(pattern.A(), gradientRepeats),
             glm::vec4(pattern.B(), noise.frequency()),
             glm::vec4(pattern.Enabled() ? 1.0f : 0.0f,
-                static_cast<float>(pattern.Type())
+                static_cast<float>(pattern.Type()) + 1.0f
                     + (object.Type() == ObjectType::Plane ? 4.0f : 0.0f),
                 noise.enabled() ? 1.0f : 0.0f, noise.strength())
         };

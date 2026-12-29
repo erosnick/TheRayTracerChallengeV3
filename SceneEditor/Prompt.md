@@ -1431,3 +1431,22 @@ extId`。
 - `git diff --check` 通过。
 
 **范围说明**　四种 Pattern 已接入两条 DX12 路径。Perlin 噪声参数仍未在 DX12 Shader 中实现。DXR 仍使用全局 AABB 加线性对象遍历。
+
+### 55 · 2026-12-29 · 补全 DX12/DXR Perlin Noise
+
+> 补全DX12/DXR后端的Perlin Noise实现，自己进行测试验收，待我确认截图没有问题之后再进行提交。
+
+**分析**　DX12 Raster 的 `PerlinPoint` 为空实现，DXR 完全没有应用 Perlin 位移。两条路径已有相同的 `SurfacePattern` 数据，但缺少固定排列表、Fade、梯度和三轴偏移采样。
+
+**实施**　将 Chapter10 使用的 256 项排列表和经典 Perlin 计算移植到 Raster HLSL 与 DXR HLSL。保留 `enabled`、`strength` 和 `frequency` 参数，使用 z 偏移 151、160 生成三轴扰动，并在 Stripe、Ring、Checker 和 Gradient 的对应 Pattern 坐标阶段应用。同步修正 DX12 PatternType 从枚举值到 Shader 分支值的映射。
+
+**验证**
+
+- Release x64 构建通过，0 个警告、0 个错误。
+- OpenGL、DX12 Raster、DXR 的 Stripe、Gradient、Ring、Checker 输出逐像素一致。
+- Perlin Checker 强度 0.2 和 Gradient 强度 0.8 在三条路径上逐像素一致。
+- Perlin 开关差异像素数：Checker 63762，Gradient 151315。
+- DX12 Raster 和 DXR 运行时 Shader 编译通过。
+- 对比截图暂存于 `E:/Temp/User/SceneRaster-c0be5ad98d2a441abe61f582903a9afa/Perlin_0.2.png` 和 `Perlin_0.8.png`，等待确认后再提交。
+
+**范围说明**　本次未提交或推送。DXR 仍使用全局 AABB 加线性对象遍历，Perlin 采样使用单个固定频率层。

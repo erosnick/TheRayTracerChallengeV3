@@ -88,7 +88,7 @@ namespace scene_editor
         int height_ = 0;
         GLuint displayTexture_ = 0;
         std::vector<std::uint8_t> pixels_;
-        // 每次 DrawObject 使用独立的 256 字节常量缓冲，避免后续绘制覆盖前一对象的数据。
+        // 每次 DrawObject 使用独立的常量缓冲，避免后续绘制覆盖前一对象的数据。
         std::vector<Microsoft::WRL::ComPtr<ID3D12Resource>> rasterConstantBuffers_;
 
         // DX12 设备和命令提交对象。
