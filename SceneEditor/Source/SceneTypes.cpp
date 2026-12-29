@@ -207,7 +207,9 @@ namespace scene_editor
         object.name_ = NextName(type);
         object.material_.Color() = type == ObjectType::Sphere
             ? glm::vec3(0.75f, 0.32f, 0.18f)
-            : glm::vec3(0.45f, 0.55f, 0.65f);
+            : type == ObjectType::Plane
+                ? glm::vec3(0.45f, 0.55f, 0.65f)
+                : glm::vec3(0.65f, 0.45f, 0.28f);
         objects_.push_back(object);
         selectedId_ = object.id_;
         lightSelected_ = false;
@@ -401,7 +403,15 @@ namespace scene_editor
 
     const char* ObjectTypeName(ObjectType type)
     {
-        return type == ObjectType::Sphere ? "Sphere" : "Plane";
+        if (type == ObjectType::Sphere)
+        {
+            return "Sphere";
+        }
+        if (type == ObjectType::Plane)
+        {
+            return "Plane";
+        }
+        return "Cube";
     }
 
     const char* PatternTypeName(PatternType type)

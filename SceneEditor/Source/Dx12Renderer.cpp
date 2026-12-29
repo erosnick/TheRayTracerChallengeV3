@@ -336,6 +336,36 @@ bool IntersectObject(RayObject object, float3 origin, float3 direction,
             }
         }
     }
+    else if (object.typeData.x > 1.5)
+    {
+        // 立方体使用局部空间 [-1, 1] 的 slab 求交。
+        float3 inverseDirection = 1.0 / localDirection;
+        float3 first = (-1.0 - localOrigin) * inverseDirection;
+        float3 second = (1.0 - localOrigin) * inverseDirection;
+        float3 lower = min(first, second);
+        float3 upper = max(first, second);
+        float nearDistance = max(max(lower.x, lower.y), lower.z);
+        float farDistance = min(min(upper.x, upper.y), upper.z);
+        if (nearDistance <= farDistance)
+        {
+            localDistance = nearDistance > 0.0001 ? nearDistance : farDistance;
+            localPointTemp = localOrigin + localDirection * localDistance;
+            float3 absolutePoint = abs(localPointTemp);
+            if (absolutePoint.x >= absolutePoint.y && absolutePoint.x >= absolutePoint.z)
+            {
+                localNormal = float3(sign(localPointTemp.x), 0.0, 0.0);
+            }
+            else if (absolutePoint.y >= absolutePoint.z)
+            {
+                localNormal = float3(0.0, sign(localPointTemp.y), 0.0);
+            }
+            else
+            {
+                localNormal = float3(0.0, 0.0, sign(localPointTemp.z));
+            }
+            hit = localDistance > 0.0001;
+        }
+    }
     else if (abs(localDirection.y) > 0.00001)
     {
         // 平面只接受有限范围 [-0.5, 0.5]，与 CreateMeshes 的网格范围一致。
@@ -711,7 +741,9 @@ void ClosestHit(inout RayPayload payload, HitAttributes attributes)
             // 场景对象的基础变换不包含原始几何尺寸，DX12 在这里补上半径或平面尺寸。
             const auto dimensions = object.Type() == ObjectType::Sphere
                 ? glm::vec3(object.Radius())
-                : glm::vec3(object.PlaneSize().x, 1.0f, object.PlaneSize().y);
+                : object.Type() == ObjectType::Plane
+                    ? glm::vec3(object.PlaneSize().x, 1.0f, object.PlaneSize().y)
+                    : glm::vec3(1.0f);
             return glm::scale(object.GetTransform().Matrix(), dimensions);
         }
 
@@ -817,6 +849,7 @@ void ClosestHit(inout RayPayload payload, HitAttributes attributes)
         ReleaseTarget();
         sphere_ = {};
         plane_ = {};
+        cube_ = {};
         rasterConstantBuffers_.clear();
         picker_.Shutdown();
         pipeline_.Reset();
@@ -1384,6 +1417,25 @@ void ClosestHit(inout RayPayload payload, HitAttributes attributes)
             {{-kPlaneHalfExtent, 0.0f,  kPlaneHalfExtent}, {0.0f, 1.0f, 0.0f}}
         };
         const std::vector<std::uint32_t> planeIndices = {0, 1, 2, 0, 2, 3};
+        const std::vector<Vertex> cubeVertices = {
+            {{-1, -1, -1}, {0, 0, -1}}, {{1, -1, -1}, {0, 0, -1}},
+            {{1, 1, -1}, {0, 0, -1}}, {{-1, 1, -1}, {0, 0, -1}},
+            {{-1, -1, 1}, {0, 0, 1}}, {{-1, 1, 1}, {0, 0, 1}},
+            {{1, 1, 1}, {0, 0, 1}}, {{1, -1, 1}, {0, 0, 1}},
+            {{-1, -1, -1}, {-1, 0, 0}}, {{-1, 1, -1}, {-1, 0, 0}},
+            {{-1, 1, 1}, {-1, 0, 0}}, {{-1, -1, 1}, {-1, 0, 0}},
+            {{1, -1, -1}, {1, 0, 0}}, {{1, -1, 1}, {1, 0, 0}},
+            {{1, 1, 1}, {1, 0, 0}}, {{1, 1, -1}, {1, 0, 0}},
+            {{-1, 1, -1}, {0, 1, 0}}, {{1, 1, -1}, {0, 1, 0}},
+            {{1, 1, 1}, {0, 1, 0}}, {{-1, 1, 1}, {0, 1, 0}},
+            {{-1, -1, -1}, {0, -1, 0}}, {{-1, -1, 1}, {0, -1, 0}},
+            {{1, -1, 1}, {0, -1, 0}}, {{1, -1, -1}, {0, -1, 0}}
+        };
+        const std::vector<std::uint32_t> cubeIndices = {
+            0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7,
+            8, 9, 10, 8, 10, 11, 12, 13, 14, 12, 14, 15,
+            16, 17, 18, 16, 18, 19, 20, 21, 22, 20, 22, 23
+        };
         if (!CreateBuffer(sphereVertices.data(), sphereVertices.size() * sizeof(Vertex),
             sphere_.vertexBuffer, error)
             || !CreateBuffer(sphereIndices.data(), sphereIndices.size() * sizeof(std::uint32_t),
@@ -1391,7 +1443,11 @@ void ClosestHit(inout RayPayload payload, HitAttributes attributes)
             || !CreateBuffer(planeVertices.data(), planeVertices.size() * sizeof(Vertex),
                 plane_.vertexBuffer, error)
             || !CreateBuffer(planeIndices.data(), planeIndices.size() * sizeof(std::uint32_t),
-                plane_.indexBuffer, error))
+                plane_.indexBuffer, error)
+            || !CreateBuffer(cubeVertices.data(), cubeVertices.size() * sizeof(Vertex),
+                cube_.vertexBuffer, error)
+            || !CreateBuffer(cubeIndices.data(), cubeIndices.size() * sizeof(std::uint32_t),
+                cube_.indexBuffer, error))
         {
             return false;
         }
@@ -1406,6 +1462,11 @@ void ClosestHit(inout RayPayload payload, HitAttributes attributes)
         plane_.indexView = {plane_.indexBuffer->GetGPUVirtualAddress(),
             static_cast<UINT>(planeIndices.size() * sizeof(std::uint32_t)), DXGI_FORMAT_R32_UINT};
         plane_.indexCount = static_cast<UINT>(planeIndices.size());
+        cube_.vertexView = {cube_.vertexBuffer->GetGPUVirtualAddress(),
+            static_cast<UINT>(cubeVertices.size() * sizeof(Vertex)), sizeof(Vertex)};
+        cube_.indexView = {cube_.indexBuffer->GetGPUVirtualAddress(),
+            static_cast<UINT>(cubeIndices.size() * sizeof(std::uint32_t)), DXGI_FORMAT_R32_UINT};
+        cube_.indexCount = static_cast<UINT>(cubeIndices.size());
         return true;
     }
 
@@ -1626,7 +1687,8 @@ void ClosestHit(inout RayPayload payload, HitAttributes attributes)
                     material.Specular(), material.Shininess()),
                 glm::vec4(material.Reflective(), material.Transparency(),
                     material.RefractiveIndex(), 0.0f),
-                glm::vec4(object.Type() == ObjectType::Sphere ? 0.0f : 1.0f),
+                glm::vec4(object.Type() == ObjectType::Sphere ? 0.0f
+                    : object.Type() == ObjectType::Plane ? 1.0f : 2.0f),
                 glm::inverse(pattern.GetTransform().Matrix()),
                 pattern.GetTransform().Matrix(),
                 glm::vec4(pattern.A(), gradientRepeats),
@@ -1802,7 +1864,8 @@ void ClosestHit(inout RayPayload payload, HitAttributes attributes)
         }
         rasterConstantBuffers_.push_back(constantBuffer);
 
-        const auto& mesh = object.Type() == ObjectType::Sphere ? sphere_ : plane_;
+        const auto& mesh = object.Type() == ObjectType::Sphere
+            ? sphere_ : object.Type() == ObjectType::Plane ? plane_ : cube_;
         commandList_->SetGraphicsRootConstantBufferView(0,
             constantBuffer->GetGPUVirtualAddress());
         commandList_->IASetVertexBuffers(0, 1, &mesh.vertexView);

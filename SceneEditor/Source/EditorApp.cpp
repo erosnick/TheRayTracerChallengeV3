@@ -520,6 +520,11 @@ namespace scene_editor
         {
             AddObject(ObjectType::Plane);
         }
+        ImGui::SameLine();
+        if (ImGui::Button("+ Cube"))
+        {
+            AddObject(ObjectType::Cube);
+        }
 
         ImGui::SameLine();
         DrawPalette();
@@ -809,7 +814,7 @@ namespace scene_editor
         if (!object)
         {
             ImGui::TextDisabled("No selection");
-            ImGui::TextWrapped("Add a sphere or plane, or select an object or light.");
+        ImGui::TextWrapped("Add a sphere, plane or cube, or select an object or light.");
             ImGui::End();
             return;
         }
@@ -832,7 +837,7 @@ namespace scene_editor
         {
             ImGui::DragFloat("Radius", &object->Radius(), kFineStep, kMinScale, kMaxSize, "%.3f", kClamp);
         }
-        else
+        else if (object->Type() == ObjectType::Plane)
         {
             ImGui::DragFloat2("Size X / Z", &object->PlaneSize().x, kDragStep, kMinScale, kMaxSize, "%.2f", kClamp);
         }

@@ -14,6 +14,7 @@ namespace
 {
 struct ObjectData
 {
+    std::string type = "sphere";
     Color color = Color(1, 1, 1);
     double diffuse = 0.9;
     double specular = 0.9;
@@ -119,7 +120,11 @@ Matrix<4> transformStep(const std::string& key, const std::string& value)
 
 void applyObject(ObjectData& object, const std::string& key, const std::string& value)
 {
-    if (key == "color")
+    if (key == "type")
+    {
+        object.type = value;
+    }
+    else if (key == "color")
     {
         object.color = color(value);
     }
@@ -190,6 +195,7 @@ LoadedScene loadScene(const std::filesystem::path& path)
         {
             objects.emplace_back();
             currentObject = &objects.back();
+            currentObject->type = trim(line.substr(7));
             inTransform = false;
             continue;
         }
@@ -267,11 +273,25 @@ LoadedScene loadScene(const std::filesystem::path& path)
 
     for (const ObjectData& data : objects)
     {
-        Sphere sphere;
         Material material;
         material.setColor(data.color);
         material.setDiffuse(data.diffuse);
         material.setSpecular(data.specular);
+        if (data.type == "cube")
+        {
+            Cube cube;
+            cube.setMaterial(material);
+            cube.setTransform(data.transform);
+            scene.world.addObject(std::move(cube));
+            continue;
+        }
+
+        if (data.type != "sphere")
+        {
+            throw std::runtime_error("Unknown scene object type: " + data.type);
+        }
+
+        Sphere sphere;
         sphere.setMaterial(material);
         sphere.setTransform(data.transform);
         scene.world.addObject(std::move(sphere));

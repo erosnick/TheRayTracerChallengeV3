@@ -14,6 +14,7 @@ namespace scene_editor
         constexpr GLuint kImageBinding = 0;
         constexpr int kSphere = 0;
         constexpr int kPlane = 1;
+        constexpr int kCube = 2;
         constexpr float kSphereHalfExtent = 1.0f;
         constexpr float kPlaneHalfExtent = 0.5f;
         constexpr char kComputeSource[] = R"(
@@ -56,6 +57,7 @@ uniform int uObjectCount;
 
 const int kSphere = 0;
 const int kPlane = 1;
+const int kCube = 2;
 const int kStripe = 1;
 const int kGradient = 2;
 const int kRing = 3;
@@ -187,6 +189,35 @@ bool findHit(vec3 origin, vec3 direction, float maxDistance, out Hit closest)
             if (abs(localPosition.x) > 0.5 || abs(localPosition.z) > 0.5)
             {
                 distance = -1.0;
+            }
+        }
+        else if (object.type.x == kCube)
+        {
+            vec3 inverseDirection = 1.0 / localDirection;
+            vec3 first = (-1.0 - localOrigin) * inverseDirection;
+            vec3 second = (1.0 - localOrigin) * inverseDirection;
+            vec3 lower = min(first, second);
+            vec3 upper = max(first, second);
+            float nearDistance = max(max(lower.x, lower.y), lower.z);
+            float farDistance = min(min(upper.x, upper.y), upper.z);
+            if (nearDistance <= farDistance)
+            {
+                distance = nearDistance > kRayEpsilon ? nearDistance : farDistance;
+                vec3 localPosition = localOrigin + localDirection * distance;
+                vec3 absolutePosition = abs(localPosition);
+                if (absolutePosition.x >= absolutePosition.y
+                    && absolutePosition.x >= absolutePosition.z)
+                {
+                    localNormal = vec3(sign(localPosition.x), 0.0, 0.0);
+                }
+                else if (absolutePosition.y >= absolutePosition.z)
+                {
+                    localNormal = vec3(0.0, sign(localPosition.y), 0.0);
+                }
+                else
+                {
+                    localNormal = vec3(0.0, 0.0, sign(localPosition.z));
+                }
             }
         }
 
@@ -446,7 +477,7 @@ void main()
             {
                 model = glm::scale(model, glm::vec3(object.Radius()));
             }
-            else
+            else if (object.Type() == ObjectType::Plane)
             {
                 const auto size = object.PlaneSize();
                 model = glm::scale(model, glm::vec3(size.x, 1.0f, size.y));
@@ -462,12 +493,14 @@ void main()
                 glm::vec4(material.Ambient(), material.Diffuse(), material.Specular(), material.Shininess()),
                 glm::vec4(material.Pattern().A(), 1.0f),
                 glm::vec4(material.Pattern().B(), 1.0f),
-                glm::vec4(object.Type() == ObjectType::Sphere ? kSphereHalfExtent : kPlaneHalfExtent,
+                glm::vec4(object.Type() == ObjectType::Sphere ? kSphereHalfExtent
+                    : object.Type() == ObjectType::Plane ? kPlaneHalfExtent : 1.0f,
                     std::abs(object.GetTransform().Scale().x), 0.0f, 0.0f),
                 glm::vec4(material.Pattern().Noise().enabled() ? 1.0f : 0.0f,
                     material.Pattern().Noise().strength(), material.Pattern().Noise().frequency(), 0.0f),
                 glm::vec4(material.Reflective(), material.Transparency(), material.RefractiveIndex(), 0.0f),
-                glm::ivec4(object.Type() == ObjectType::Sphere ? kSphere : kPlane,
+                glm::ivec4(object.Type() == ObjectType::Sphere ? kSphere
+                    : object.Type() == ObjectType::Plane ? kPlane : kCube,
                     material.Pattern().Enabled() ? static_cast<int>(material.Pattern().Type()) + 1 : 0,
                     0, 0)
             });

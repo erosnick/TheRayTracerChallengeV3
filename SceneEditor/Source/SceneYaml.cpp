@@ -18,6 +18,7 @@ namespace scene_editor
         constexpr int kSceneVersion = 1;
         constexpr char kSphere[] = "sphere";
         constexpr char kPlane[] = "plane";
+        constexpr char kCube[] = "cube";
         constexpr char kTranslate[] = "translate";
         constexpr char kScale[] = "scale";
         constexpr const char* kRotations[] = {"rotate_x", "rotate_y", "rotate_z"};
@@ -94,9 +95,10 @@ namespace scene_editor
         YAML::Node WriteObject(const SceneObject& object)
         {
             const bool sphere = object.Type() == ObjectType::Sphere;
+            const bool cube = object.Type() == ObjectType::Cube;
             const auto& material = object.Material();
             YAML::Node node;
-            node["type"] = sphere ? kSphere : kPlane;
+            node["type"] = sphere ? kSphere : cube ? kCube : kPlane;
             node["name"] = object.Name();
             node["visible"] = object.Visible();
             node["color"] = Vector(material.Color());
@@ -134,7 +136,7 @@ namespace scene_editor
                 node["radius"] = object.Radius();
                 scale *= object.Radius();
             }
-            else
+            else if (!cube)
             {
                 node["size"] = Vector(object.PlaneSize());
             }
@@ -262,12 +264,14 @@ namespace scene_editor
         {
             const auto type = node["type"].as<std::string>();
             const bool sphere = type == kSphere || type == "Sphere";
-            if (!sphere && type != kPlane && type != "Plane")
+            const bool cube = type == kCube || type == "Cube";
+            if (!sphere && !cube && type != kPlane && type != "Plane")
             {
                 throw YAML::RepresentationException(node.Mark(), "Unknown object " + type);
             }
 
-            auto& object = scene.Add(sphere ? ObjectType::Sphere : ObjectType::Plane);
+            auto& object = scene.Add(sphere ? ObjectType::Sphere
+                : cube ? ObjectType::Cube : ObjectType::Plane);
             if (const auto name = node["name"])
             {
                 const auto value = name.as<std::string>();

@@ -78,6 +78,7 @@ namespace scene_editor
         GLint cubeReflectionTextureLocation_ = -1;
         Mesh sphere_;
         Mesh plane_;
+        Mesh cube_;
         GLuint colorTexture_ = 0;
         GLuint depthBuffer_ = 0;
         GLuint framebuffer_ = 0;

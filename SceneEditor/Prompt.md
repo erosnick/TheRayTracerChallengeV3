@@ -1450,3 +1450,33 @@ extId`。
 - 对比截图暂存于 `E:/Temp/User/SceneRaster-c0be5ad98d2a441abe61f582903a9afa/Perlin_0.2.png` 和 `Perlin_0.8.png`，等待确认后再提交。
 
 **范围说明**　本次未提交或推送。DXR 仍使用全局 AABB 加线性对象遍历，Perlin 采样使用单个固定频率层。
+
+### 58 · 2026-12-30 · 立方体与 Cornell Box 任务方案
+
+> 用户要求三个任务从 `main` 派生。任务 1 先加入解析立方体和 `+ Cube` 按钮，三角形留给 OBJ/glTF 任务。BLAS 和面光源纳入后续备忘。
+
+**库选择依据**
+
+- OBJ 在 `fast_obj` 与 `tinyobjloader` 中选择 `fast_obj`。它是 C 实现，解析路径短，内存开销低，直接提供索引数据和材质槽，适合当前无纹理需求。`tinyobjloader` 接口更方便、容错更好，但转换和分配开销较高。
+- glTF 在 `cgltf` 与 `tinygltf` 中选择 `cgltf`。它是轻量 C 单头文件，支持 glTF/GLB、节点层级和 PBR 因子，适合当前只读取常量材质的范围。`tinygltf` 更易用，但依赖和内存开销更高。
+
+**任务 1 实施方案**
+
+- CPU 增加 `Cube` Shape，使用 [-1, 1] slab 解析求交和面法线。
+- SceneEditor 增加 Cube 类型、`+ Cube` 按钮、立方体网格光栅绘制、CPU 拾取、YAML 读写。
+- GLSL Compute 和 DXR 增加 Cube slab 求交。DX12 Raster 与 OpenGL Raster 使用同一单位立方体网格。
+- Cornell Box 使用立方体墙体、两个立方体和球体，光源先复用顶置 Point Light。
+- 每条路径使用同一场景验证背景、墙体、立方体、球体、阴影、反射和材质参数。
+
+**后续备忘**
+
+- 引入 DXR 硬件 BLAS/TLAS，替换当前全局 AABB 和线性对象遍历，需同步设计对象索引、资源生命周期和更新策略。
+- 引入矩形面光源，需定义光源实体、采样数量、阴影策略和 CPU/GLSL/DXR/DX12 一致性。
+
+**范围说明**　本任务不加入三角形求交、OBJ、glTF、纹理和面光源。OBJ/glTF 任务共用后续三角形网格路径。
+
+### 59 · 2026-12-30 · 立方体首版实现
+
+**实际改动**　`Cube` 使用局部空间 [-1, 1] 的 slab 求交和最大轴面法线。SceneEditor 增加 Cube 类型、`+ Cube` 按钮、单位立方体网格、拾取逻辑和 YAML `type: cube` 读写。OpenGL Raster、GLSL Compute、DX12 Raster 与 DXR 均加入立方体路径。Chapter7 与 Chapter9 场景加载器支持 cube。新增 `SceneEditor/cornell_box.yaml`，包含五面墙、两个立方体和一个球体。
+
+**验证**　VS18 Release 构建通过，SceneEditor、Chapter5、Chapter7、Chapter9 和 Chapter11 均成功生成。Chapter5 RunTest 通过 112 条断言，Chapter9 RunTest 通过 20 条断言。Chapter7、Chapter9、Chapter11 使用 Cornell Box 完成 CPU 渲染并正常退出。GLSL 与 HLSL Shader 分别通过 `glslangValidator` 和 `dxc` 编译。窗口截图已保存到 `E:/Temp/User/SceneEditor-cornell-window2.png`，当前捕获工具位于 Display 1，SceneEditor 窗口在另一显示器，截图未覆盖编辑器内容。

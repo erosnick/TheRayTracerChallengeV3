@@ -109,6 +109,13 @@ private:
 
 Sphere glassSphere();
 
+class Cube final : public Shape
+{
+private:
+    Tuple localNormalAt(const Tuple& localPoint) const override;
+    Intersections localIntersect(const Ray& local) const override;
+};
+
 class Plane final : public Shape
 {
 public:

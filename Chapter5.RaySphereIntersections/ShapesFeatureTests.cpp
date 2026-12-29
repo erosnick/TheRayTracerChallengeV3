@@ -143,3 +143,22 @@ SCENARIO("Finding the normal on a child object")
     CHECK_THAT(normal.y(), WithinAbs(0.4286, tolerance));
     CHECK_THAT(normal.z(), WithinAbs(-0.8571, tolerance));
 }
+
+SCENARIO("Intersecting a cube")
+{
+    const Cube cube;
+    const auto intersections = cube.intersect(Ray(point(5, 0.5, 0), vector(-1, 0, 0)));
+
+    REQUIRE(intersections.size() == 2);
+    CHECK_THAT(intersections[0].t(), WithinAbs(4.0, tolerance));
+    CHECK_THAT(intersections[1].t(), WithinAbs(6.0, tolerance));
+}
+
+SCENARIO("Computing cube normals")
+{
+    const Cube cube;
+
+    CHECK(cube.normalAt(point(1, 0.5, -0.8)) == vector(1, 0, 0));
+    CHECK(cube.normalAt(point(-0.5, 1, 0.2)) == vector(0, 1, 0));
+    CHECK(cube.normalAt(point(-0.2, 0.3, -1)) == vector(0, 0, -1));
+}
