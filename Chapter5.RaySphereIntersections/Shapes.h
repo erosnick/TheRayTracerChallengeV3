@@ -12,10 +12,18 @@
 namespace raytracer
 {
 class Group;
+class Pattern;
+class Shape;
 
 class Material
 {
 public:
+    Material() = default;
+    Material(const Material& other);
+    Material& operator=(const Material& other);
+    Material(Material&&) noexcept = default;
+    Material& operator=(Material&&) noexcept = default;
+
     const Color& color() const { return color_; }
     double ambient() const { return ambient_; }
     double diffuse() const { return diffuse_; }
@@ -33,11 +41,10 @@ public:
     void setReflective(double reflective) { reflective_ = reflective; }
     void setTransparency(double transparency) { transparency_ = transparency; }
     void setRefractiveIndex(double index) { refractiveIndex_ = index; }
-    void setPattern(std::function<Color(const Tuple&)> pattern) { pattern_ = std::move(pattern); }
-    Color colorAt(const Tuple& position) const
-    {
-        return pattern_ ? pattern_(position) : color_;
-    }
+    void setPattern(std::function<Color(const Tuple&)> pattern);
+    void setPattern(std::shared_ptr<const Pattern> pattern);
+    Color colorAt(const Tuple& position) const;
+    Color colorAt(const Shape& shape, const Tuple& worldPoint) const;
 
     bool operator==(const Material& other) const
     {
@@ -58,6 +65,7 @@ private:
     double transparency_ = 0.0;
     double refractiveIndex_ = detail::airIndex;
     std::function<Color(const Tuple&)> pattern_;
+    std::shared_ptr<const Pattern> patternObject_;
 };
 
 class Shape

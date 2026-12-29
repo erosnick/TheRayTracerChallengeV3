@@ -67,7 +67,7 @@ namespace scene_editor
         void Undo();
         void Redo();
         void ClearHistory();
-        void TrackTransform(const Scene::Snapshot& before);
+        void TrackItem(const Scene::Snapshot& before);
         bool IsDirty() const;
         void MarkSaved();
 

@@ -1,9 +1,11 @@
 #include "SceneLoader.h"
 
 #include "../Chapter4.Transformations/Transformations.h"
+#include "../Chapter10.Patterns/Patterns.h"
 
 #include <cmath>
 #include <fstream>
+#include <memory>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -13,6 +15,16 @@ namespace raytracer
 {
 namespace
 {
+struct PatternData
+{
+    std::string type;
+    Color a = Color(0, 0, 0);
+    Color b = Color(0, 0, 0);
+    Matrix<4> transform = Matrix<4>::identity();
+    bool hasA = false;
+    bool hasB = false;
+};
+
 struct ObjectData
 {
     std::string type = "sphere";
@@ -20,6 +32,8 @@ struct ObjectData
     double diffuse = 0.9;
     double specular = 0.9;
     Matrix<4> transform = Matrix<4>::identity();
+    PatternData pattern;
+    bool hasPattern = false;
 };
 
 std::string trim(const std::string& value)
@@ -139,6 +153,61 @@ void applyObject(ObjectData& object, const std::string& key, const std::string& 
         object.transform = object.transform * transformStep(key, value);
     }
 }
+
+void applyPattern(PatternData& pattern, const std::string& key, const std::string& value)
+{
+    if (key == "type")
+    {
+        pattern.type = value;
+    }
+    else if (key == "a")
+    {
+        pattern.a = color(value);
+        pattern.hasA = true;
+    }
+    else if (key == "b")
+    {
+        pattern.b = color(value);
+        pattern.hasB = true;
+    }
+    else
+    {
+        throw std::runtime_error("Unknown pattern property: " + key);
+    }
+}
+
+std::shared_ptr<const Pattern> makePattern(const PatternData& data)
+{
+    if (data.type.empty() || !data.hasA || !data.hasB)
+    {
+        throw std::runtime_error("Pattern requires a type and two colors");
+    }
+
+    std::shared_ptr<Pattern> pattern;
+    if (data.type == "stripe")
+    {
+        pattern = std::make_shared<StripePattern>(data.a, data.b);
+    }
+    else if (data.type == "gradient")
+    {
+        pattern = std::make_shared<GradientPattern>(data.a, data.b);
+    }
+    else if (data.type == "ring")
+    {
+        pattern = std::make_shared<RingPattern>(data.a, data.b);
+    }
+    else if (data.type == "checkers")
+    {
+        pattern = std::make_shared<CheckersPattern>(data.a, data.b);
+    }
+    else
+    {
+        throw std::runtime_error("Unknown pattern type: " + data.type);
+    }
+
+    pattern->setTransform(data.transform);
+    return pattern;
+}
 }
 
 LoadedScene loadScene(const std::filesystem::path& path)
@@ -161,10 +230,13 @@ LoadedScene loadScene(const std::filesystem::path& path)
     std::vector<ObjectData> objects;
     ObjectData* currentObject = nullptr;
     bool inTransform = false;
+    bool inPattern = false;
+    bool inPatternTransform = false;
     std::string line;
 
     while (std::getline(input, line))
     {
+        const std::size_t indentation = line.find_first_not_of(" \t");
         line = trim(line);
         if (line.empty() || line[0] == '#')
         {
@@ -175,18 +247,21 @@ LoadedScene loadScene(const std::filesystem::path& path)
         {
             currentObject = nullptr;
             inTransform = false;
+            inPattern = false;
             continue;
         }
         if (line == "light:")
         {
             currentObject = nullptr;
             inTransform = false;
+            inPattern = false;
             continue;
         }
         if (line == "objects:")
         {
             currentObject = nullptr;
             inTransform = false;
+            inPattern = false;
             continue;
         }
         if (line.rfind("- type:", 0) == 0)
@@ -195,9 +270,55 @@ LoadedScene loadScene(const std::filesystem::path& path)
             currentObject = &objects.back();
             currentObject->type = trim(line.substr(7));
             inTransform = false;
+            inPattern = false;
             continue;
         }
-        if (line == "transform:")
+        if (currentObject && line == "pattern:" && indentation == 4)
+        {
+            currentObject->hasPattern = true;
+            inPattern = true;
+            inPatternTransform = false;
+            inTransform = false;
+            continue;
+        }
+
+        if (currentObject && inPattern && indentation <= 4)
+        {
+            inPattern = false;
+            inPatternTransform = false;
+        }
+
+        if (currentObject && inPattern)
+        {
+            if (line == "transform:" && indentation == 6)
+            {
+                inPatternTransform = true;
+                continue;
+            }
+
+            const std::size_t colon = line.find(':');
+            if (colon == std::string::npos)
+            {
+                continue;
+            }
+
+            const std::string key = trim(line.substr(0, colon));
+            const std::string value = trim(line.substr(colon + 1));
+            const std::string operation = key.rfind("- ", 0) == 0 ? trim(key.substr(2)) : key;
+
+            if (inPatternTransform && indentation >= 8)
+            {
+                currentObject->pattern.transform = currentObject->pattern.transform
+                    * transformStep(operation, value);
+                continue;
+            }
+
+            inPatternTransform = false;
+            applyPattern(currentObject->pattern, key, value);
+            continue;
+        }
+
+        if (currentObject && line == "transform:" && indentation == 4)
         {
             inTransform = true;
             continue;
@@ -215,11 +336,14 @@ LoadedScene loadScene(const std::filesystem::path& path)
 
         if (currentObject && inTransform)
         {
-            applyObject(*currentObject, operation, value);
-            continue;
-        }
+            if (indentation >= 6)
+            {
+                applyObject(*currentObject, operation, value);
+                continue;
+            }
 
-        inTransform = false;
+            inTransform = false;
+        }
 
         if (currentObject)
         {
@@ -292,6 +416,10 @@ LoadedScene loadScene(const std::filesystem::path& path)
         material.setColor(data.color);
         material.setDiffuse(data.diffuse);
         material.setSpecular(data.specular);
+        if (data.hasPattern)
+        {
+            material.setPattern(makePattern(data.pattern));
+        }
 
         if (data.type == "plane")
         {

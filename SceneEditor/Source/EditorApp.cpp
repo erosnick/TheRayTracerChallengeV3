@@ -624,11 +624,11 @@ namespace scene_editor
         ImGui::SeparatorText("Transform");
         auto& transform = object->GetTransform();
         ImGui::DragFloat3("Position", &transform.Position().x, kDragStep, 0, 0, "%.2f");
-        TrackTransform(before);
+        TrackItem(before);
         ImGui::DragFloat3("Rotation", &transform.Rotation().x, 0.5f, 0, 0, "%.1f");
-        TrackTransform(before);
+        TrackItem(before);
         ImGui::DragFloat3("Scale", &transform.Scale().x, kFineStep, kMinScale, kMaxSize, "%.3f", kClamp);
-        TrackTransform(before);
+        TrackItem(before);
         if (object->Type() == ObjectType::Sphere)
         {
             ImGui::DragFloat("Radius", &object->Radius(), kFineStep, kMinScale, kMaxSize, "%.3f", kClamp);
@@ -646,6 +646,38 @@ namespace scene_editor
         ImGui::DragFloat("Diffuse", &material.Diffuse(), kFineStep, 0, 1, "%.2f", kClamp);
         ImGui::DragFloat("Specular", &material.Specular(), kFineStep, 0, 1, "%.2f", kClamp);
         ImGui::DragFloat("Shininess", &material.Shininess(), 1, 0, 1000, "%.1f", kClamp);
+
+        if (ImGui::CollapsingHeader("Pattern"))
+        {
+            auto& pattern = material.Pattern();
+            ImGui::Checkbox("Enabled", &pattern.Enabled());
+            TrackItem(before);
+            if (pattern.Enabled())
+            {
+                constexpr const char* patternTypes[] = {"Stripe", "Gradient", "Ring", "Checkers"};
+                int selectedType = static_cast<int>(pattern.Type());
+                if (ImGui::Combo("Type", &selectedType, patternTypes, IM_ARRAYSIZE(patternTypes)))
+                {
+                    pattern.Type() = static_cast<PatternType>(selectedType);
+                }
+                TrackItem(before);
+                ImGui::ColorEdit3("Color A", &pattern.A().x);
+                TrackItem(before);
+                ImGui::ColorEdit3("Color B", &pattern.B().x);
+                TrackItem(before);
+                if (ImGui::TreeNode("Pattern transform"))
+                {
+                    auto& patternTransform = pattern.GetTransform();
+                    ImGui::DragFloat3("Position", &patternTransform.Position().x, kDragStep, 0, 0, "%.2f");
+                    TrackItem(before);
+                    ImGui::DragFloat3("Rotation", &patternTransform.Rotation().x, 0.5f, 0, 0, "%.1f");
+                    TrackItem(before);
+                    ImGui::DragFloat3("Scale", &patternTransform.Scale().x, kFineStep, kMinScale, kMaxSize, "%.3f", kClamp);
+                    TrackItem(before);
+                    ImGui::TreePop();
+                }
+            }
+        }
 
         ImGui::SeparatorText("Ray tracing");
         ImGui::DragFloat("Reflective", &material.Reflective(), kFineStep, 0, 1, "%.2f", kClamp);
@@ -1115,7 +1147,7 @@ namespace scene_editor
         redo_.clear();
     }
 
-    void EditorApp::TrackTransform(const Scene::Snapshot& before)
+    void EditorApp::TrackItem(const Scene::Snapshot& before)
     {
         if (!ImGui::IsItemActive() && !ImGui::IsItemActivated()
             && !ImGui::IsItemDeactivatedAfterEdit())

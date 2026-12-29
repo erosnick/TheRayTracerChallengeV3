@@ -14,6 +14,8 @@ namespace scene_editor
         constexpr GLuint kImageBinding = 0;
         constexpr int kSphere = 0;
         constexpr int kPlane = 1;
+        constexpr float kSphereHalfExtent = 1.0f;
+        constexpr float kPlaneHalfExtent = 0.5f;
         constexpr char kComputeSource[] = R"(
 #version 450 core
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
@@ -23,8 +25,13 @@ struct ObjectData
 {
     mat4 inverseModel;
     mat4 normalModel;
+    mat4 inversePattern;
+    mat4 gradientTransform;
     vec4 color;
     vec4 material;
+    vec4 patternA;
+    vec4 patternB;
+    vec4 gradient;
     ivec4 type;
 };
 
@@ -42,10 +49,15 @@ uniform float uHalfWidth;
 uniform float uHalfHeight;
 uniform vec3 uLightPosition;
 uniform vec3 uLightIntensity;
+uniform vec3 uBackgroundColor;
 uniform int uObjectCount;
 
 const int kSphere = 0;
 const int kPlane = 1;
+const int kStripe = 1;
+const int kGradient = 2;
+const int kRing = 3;
+const int kCheckers = 4;
 const float kRayEpsilon = 0.0001;
 const float kGamma = 2.2;
 
@@ -56,6 +68,36 @@ struct Hit
     vec3 normal;
     int objectIndex;
 };
+
+vec3 patternAt(ObjectData object, vec3 worldPosition)
+{
+    vec3 objectPosition = (object.inverseModel * vec4(worldPosition, 1.0)).xyz;
+    if (object.type.x == kPlane)
+    {
+        // Reconstructed plane hits can cross y=0 by a few ulps and flip checker parity.
+        objectPosition.y = 0.0;
+    }
+    vec3 point = (object.inversePattern * vec4(objectPosition, 1.0)).xyz;
+    if (object.type.y == kStripe)
+    {
+        return mod(floor(point.x), 2.0) == 0.0 ? object.patternA.rgb : object.patternB.rgb;
+    }
+    if (object.type.y == kGradient)
+    {
+        vec3 objectPoint = (object.inverseModel * vec4(worldPosition, 1.0)).xyz;
+        vec4 gradientPoint = object.gradientTransform
+            * vec4(objectPoint + vec3(object.gradient.x, 0.0, 0.0), 1.0);
+        return mix(object.patternA.rgb, object.patternB.rgb,
+            fract(gradientPoint.x * object.gradient.y));
+    }
+    if (object.type.y == kRing)
+    {
+        float radius = length(point.xz);
+        return mod(floor(radius), 2.0) == 0.0 ? object.patternA.rgb : object.patternB.rgb;
+    }
+    float cell = floor(point.x) + floor(point.y) + floor(point.z);
+    return mod(cell, 2.0) == 0.0 ? object.patternA.rgb : object.patternB.rgb;
+}
 
 bool findHit(vec3 origin, vec3 direction, float maxDistance, out Hit closest)
 {
@@ -119,7 +161,8 @@ bool findHit(vec3 origin, vec3 direction, float maxDistance, out Hit closest)
 vec3 shade(Hit hit, vec3 rayDirection)
 {
     ObjectData object = objects[hit.objectIndex];
-    vec3 effectiveColor = object.color.rgb * uLightIntensity;
+    vec3 baseColor = object.type.y == 0 ? object.color.rgb : patternAt(object, hit.position);
+    vec3 effectiveColor = baseColor * uLightIntensity;
     vec3 color = effectiveColor * object.material.x;
     vec3 toLight = uLightPosition - hit.position;
     float lightDistance = length(toLight);
@@ -162,9 +205,12 @@ void main()
         + uRight * screen.x * uHalfWidth
         + uUp * screen.y * uHalfHeight);
     Hit hit;
-    vec3 color = findHit(uCameraPosition, direction, 1e30, hit)
-        ? shade(hit, direction) : vec3(0.0);
-    color = pow(clamp(color, 0.0, 1.0), vec3(1.0 / kGamma));
+    bool found = findHit(uCameraPosition, direction, 1e30, hit);
+    vec3 color = found ? shade(hit, direction) : uBackgroundColor;
+    if (found)
+    {
+        color = pow(clamp(color, 0.0, 1.0), vec3(1.0 / kGamma));
+    }
     imageStore(uOutput, pixel, vec4(color, 1.0));
 }
 )";
@@ -251,9 +297,17 @@ void main()
             objects.push_back({
                 glm::inverse(model),
                 glm::transpose(glm::inverse(model)),
+                glm::inverse(object.Material().Pattern().GetTransform().Matrix()),
+                object.Material().Pattern().GetTransform().Matrix(),
                 glm::vec4(material.Color(), 1.0f),
                 glm::vec4(material.Ambient(), material.Diffuse(), material.Specular(), material.Shininess()),
-                glm::ivec4(object.Type() == ObjectType::Sphere ? kSphere : kPlane, 0, 0, 0)
+                glm::vec4(material.Pattern().A(), 1.0f),
+                glm::vec4(material.Pattern().B(), 1.0f),
+                glm::vec4(object.Type() == ObjectType::Sphere ? kSphereHalfExtent : kPlaneHalfExtent,
+                    std::abs(object.GetTransform().Scale().x), 0.0f, 0.0f),
+                glm::ivec4(object.Type() == ObjectType::Sphere ? kSphere : kPlane,
+                    material.Pattern().Enabled() ? static_cast<int>(material.Pattern().Type()) + 1 : 0,
+                    0, 0)
             });
         }
 
@@ -280,6 +334,7 @@ void main()
         glUniform1f(halfHeightLocation_, halfHeight);
         glUniform3fv(lightLocation_, 1, &scene.Light().Position().x);
         glUniform3fv(intensityLocation_, 1, &scene.Light().Intensity().x);
+        glUniform3fv(backgroundLocation_, 1, kCornflowerBlue.data());
         glUniform1i(objectCountLocation_, static_cast<GLint>(objects.size()));
 
         glBindImageTexture(kImageBinding, output_, 0, GL_FALSE, 0, GL_WRITE_ONLY, GL_RGBA8);
@@ -334,6 +389,7 @@ void main()
         halfHeightLocation_ = glGetUniformLocation(program_, "uHalfHeight");
         lightLocation_ = glGetUniformLocation(program_, "uLightPosition");
         intensityLocation_ = glGetUniformLocation(program_, "uLightIntensity");
+        backgroundLocation_ = glGetUniformLocation(program_, "uBackgroundColor");
         objectCountLocation_ = glGetUniformLocation(program_, "uObjectCount");
         return true;
     }

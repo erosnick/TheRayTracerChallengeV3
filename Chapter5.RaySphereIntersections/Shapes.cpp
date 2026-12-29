@@ -1,5 +1,7 @@
 #include "Shapes.h"
 
+#include "../Chapter10.Patterns/Patterns.h"
+
 #include <algorithm>
 #include <cmath>
 
@@ -10,6 +12,73 @@ namespace
 constexpr Tuple sphereCenter = point(0, 0, 0);
 constexpr double radiusSquared = 1.0;
 constexpr double glassIndex = 1.5;
+}
+
+Material::Material(const Material& other)
+    : color_(other.color_),
+      ambient_(other.ambient_),
+      diffuse_(other.diffuse_),
+      specular_(other.specular_),
+      shininess_(other.shininess_),
+      reflective_(other.reflective_),
+      transparency_(other.transparency_),
+      refractiveIndex_(other.refractiveIndex_),
+      pattern_(other.pattern_),
+      patternObject_(other.patternObject_ ? other.patternObject_->clone() : nullptr)
+{
+}
+
+Material& Material::operator=(const Material& other)
+{
+    if (this == &other)
+    {
+        return *this;
+    }
+
+    Material copy(other);
+    color_ = copy.color_;
+    ambient_ = copy.ambient_;
+    diffuse_ = copy.diffuse_;
+    specular_ = copy.specular_;
+    shininess_ = copy.shininess_;
+    reflective_ = copy.reflective_;
+    transparency_ = copy.transparency_;
+    refractiveIndex_ = copy.refractiveIndex_;
+    pattern_ = std::move(copy.pattern_);
+    patternObject_ = std::move(copy.patternObject_);
+    return *this;
+}
+
+void Material::setPattern(std::function<Color(const Tuple&)> pattern)
+{
+    pattern_ = std::move(pattern);
+    patternObject_.reset();
+}
+
+void Material::setPattern(std::shared_ptr<const Pattern> pattern)
+{
+    patternObject_ = pattern ? pattern->clone() : nullptr;
+    pattern_ = {};
+}
+
+Color Material::colorAt(const Tuple& position) const
+{
+    if (patternObject_)
+    {
+        return patternObject_->at(position);
+    }
+
+    return pattern_ ? pattern_(position) : color_;
+}
+
+Color Material::colorAt(const Shape& shape, const Tuple& worldPoint) const
+{
+    if (patternObject_)
+    {
+        return patternObject_->atShape(shape, worldPoint);
+    }
+
+    return colorAt(worldPoint);
 }
 
 void Shape::setTransform(const Matrix<4>& transform)

@@ -19,5 +19,8 @@
   <Project Path="Chapter9.Planes/Chapter9.Planes.vcxproj" Id="e24fbdf2-d717-4138-bff6-854fc2876fe3">
     <BuildType Solution="RunTest|*" Project="RunTest" />
   </Project>
+  <Project Path="Chapter10.Patterns/Chapter10.Patterns.vcxproj" Id="49b7921b-6b99-4d37-a586-3075900695cb">
+    <BuildType Solution="RunTest|*" Project="RunTest" />
+  </Project>
   <Project Path="SceneEditor/SceneEditor.vcxproj" Id="b6a1f984-42d7-4d65-9e4d-3bbf4f7cb3ec" />
 </Solution>

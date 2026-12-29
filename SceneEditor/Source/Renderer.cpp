@@ -14,6 +14,7 @@ namespace scene_editor
     {
         constexpr int kSphereSegments = 48;
         constexpr int kSphereRings = 24;
+        constexpr float kSphereHalfExtent = 1.0f;
         constexpr float kPlaneHalfExtent = 0.5f;
         constexpr float kGridExtent = 200.0f;
         constexpr float kParallelEpsilon = 1e-6f;
@@ -41,6 +42,14 @@ void main()
 #version 450 core
 in vec3 vNormal;
 in vec3 vWorldPosition;
+uniform mat4 uInverseModel;
+uniform mat4 uInversePattern;
+uniform int uPatternType;
+uniform vec3 uPatternA;
+uniform vec3 uPatternB;
+uniform float uGradientOffset;
+uniform float uGradientRepeats;
+uniform mat4 uGradientTransform;
 uniform vec3 uColor;
 uniform bool uSelected;
 uniform bool uGrid;
@@ -49,6 +58,30 @@ uniform vec3 uIntensity;
 uniform vec3 uEye;
 uniform vec4 uMaterial;
 out vec4 outColor;
+
+vec3 patternColor()
+{
+    vec3 point = (uInversePattern * uInverseModel * vec4(vWorldPosition, 1.0)).xyz;
+    if (uPatternType == 1)
+    {
+        return mod(floor(point.x), 2.0) == 0.0 ? uPatternA : uPatternB;
+    }
+    if (uPatternType == 2)
+    {
+        vec3 objectPoint = (uInverseModel * vec4(vWorldPosition, 1.0)).xyz;
+        vec4 gradientPoint = uGradientTransform
+            * vec4(objectPoint + vec3(uGradientOffset, 0.0, 0.0), 1.0);
+        return mix(uPatternA, uPatternB, fract(gradientPoint.x * uGradientRepeats));
+    }
+    if (uPatternType == 3)
+    {
+        float radius = length(point.xz);
+        return mod(floor(radius), 2.0) == 0.0 ? uPatternA : uPatternB;
+    }
+
+    float cell = floor(point.x) + floor(point.y) + floor(point.z);
+    return mod(cell, 2.0) == 0.0 ? uPatternA : uPatternB;
+}
 
 vec3 gridColor()
 {
@@ -60,7 +93,7 @@ vec3 gridColor()
     grid = mix(grid, vec3(0.65, 0.26, 0.24), 1.0 - smoothstep(0.0, 1.4, abs(p.y) / pixel.y));
     grid = mix(grid, vec3(0.23, 0.43, 0.78), 1.0 - smoothstep(0.0, 1.4, abs(p.x) / pixel.x));
     float fade = 1.0 - smoothstep(4.0, 28.0, distance(uEye, vWorldPosition));
-    return uColor + grid * fade * 0.58;
+    return mix(uColor, grid, line * fade * 0.58);
 }
 
 void main()
@@ -77,7 +110,8 @@ void main()
     vec3 light = normalize(uLight - vWorldPosition);
     float diffuse = max(dot(normal, light), 0.0);
     float specular = max(dot(reflect(-light, normal), eye), 0.0);
-    vec3 color = uColor * (uMaterial.x + uMaterial.y * diffuse);
+    vec3 baseColor = uPatternType == 0 ? uColor : patternColor();
+    vec3 color = baseColor * (uMaterial.x + uMaterial.y * diffuse);
     if (diffuse > 0.0)
     {
         color += vec3(uMaterial.z * pow(specular, max(uMaterial.w, 0.001)));
@@ -153,7 +187,7 @@ void main()
         glBindFramebuffer(GL_FRAMEBUFFER, framebuffer_);
         glViewport(0, 0, width_, height_);
         glEnable(GL_DEPTH_TEST);
-        constexpr glm::vec3 background(0.095f, 0.115f, 0.145f);
+        const glm::vec3 background(kCornflowerBlue[0], kCornflowerBlue[1], kCornflowerBlue[2]);
         glClearColor(background.r, background.g, background.b, 1.0f);
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
@@ -187,6 +221,21 @@ void main()
             const auto& material = object.Material();
             glUniform4f(materialLocation_, material.Ambient(), material.Diffuse(), material.Specular(), material.Shininess());
             glUniformMatrix4fv(modelLocation_, 1, GL_FALSE, &model[0][0]);
+            const auto inverseModel = glm::inverse(model);
+            const auto& pattern = material.Pattern();
+            const auto patternTransform = pattern.GetTransform().Matrix();
+            const auto inversePattern = glm::inverse(patternTransform);
+            const float gradientOffset = object.Type() == ObjectType::Sphere
+                ? kSphereHalfExtent : kPlaneHalfExtent;
+            const float gradientRepeats = std::abs(object.GetTransform().Scale().x);
+            glUniformMatrix4fv(inverseModelLocation_, 1, GL_FALSE, &inverseModel[0][0]);
+            glUniformMatrix4fv(inversePatternLocation_, 1, GL_FALSE, &inversePattern[0][0]);
+            glUniform1i(patternTypeLocation_, pattern.Enabled() ? static_cast<int>(pattern.Type()) + 1 : 0);
+            glUniform3fv(patternALocation_, 1, &pattern.A().x);
+            glUniform3fv(patternBLocation_, 1, &pattern.B().x);
+            glUniform1f(gradientOffsetLocation_, gradientOffset);
+            glUniform1f(gradientRepeatsLocation_, gradientRepeats);
+            glUniformMatrix4fv(gradientTransformLocation_, 1, GL_FALSE, &patternTransform[0][0]);
             glUniform3fv(colorLocation_, 1, &object.Color().x);
             glUniform1i(selectedLocation_, object.Id() == scene.SelectedId());
             glBindVertexArray(mesh.vao);
@@ -331,6 +380,14 @@ void main()
         viewLocation_ = glGetUniformLocation(program_, "uView");
         projectionLocation_ = glGetUniformLocation(program_, "uProjection");
         colorLocation_ = glGetUniformLocation(program_, "uColor");
+        inverseModelLocation_ = glGetUniformLocation(program_, "uInverseModel");
+        inversePatternLocation_ = glGetUniformLocation(program_, "uInversePattern");
+        patternTypeLocation_ = glGetUniformLocation(program_, "uPatternType");
+        patternALocation_ = glGetUniformLocation(program_, "uPatternA");
+        patternBLocation_ = glGetUniformLocation(program_, "uPatternB");
+        gradientOffsetLocation_ = glGetUniformLocation(program_, "uGradientOffset");
+        gradientRepeatsLocation_ = glGetUniformLocation(program_, "uGradientRepeats");
+        gradientTransformLocation_ = glGetUniformLocation(program_, "uGradientTransform");
         selectedLocation_ = glGetUniformLocation(program_, "uSelected");
         lightLocation_ = glGetUniformLocation(program_, "uLight");
         intensityLocation_ = glGetUniformLocation(program_, "uIntensity");

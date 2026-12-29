@@ -37,8 +37,9 @@ Color ShadowWorld::shadeHit(const HitComputations& computations, int remaining) 
     }
 
     const Color surface = lighting(computations.object().material(), *light(),
-                                   computations.overPoint(), computations.eye(),
-                                   computations.normal(), isShadowed(computations.overPoint()));
+                                   computations.point(), computations.eye(),
+                                   computations.normal(), isShadowed(computations.overPoint()),
+                                   &computations.object());
     const Color reflected = reflectedColor(computations, remaining);
     const Color refracted = refractedColor(computations, remaining);
     const Material& material = computations.object().material();

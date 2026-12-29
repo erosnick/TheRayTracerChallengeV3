@@ -18,7 +18,19 @@
     <ClCompile Include="PlaneTests.cpp">
       <Filter>源文件</Filter>
     </ClCompile>
+    <ClCompile Include="SceneLoaderTests.cpp">
+      <Filter>源文件</Filter>
+    </ClCompile>
     <ClCompile Include="SceneLoader.cpp">
+      <Filter>源文件</Filter>
+    </ClCompile>
+    <ClCompile Include="SceneLoaderTests.cpp">
+      <Filter>源文件</Filter>
+    </ClCompile>
+    <ClCompile Include="..\Chapter10.Patterns\Patterns.cpp">
+      <Filter>源文件</Filter>
+    </ClCompile>
+    <ClCompile Include="..\Chapter10.Patterns\Patterns.cpp">
       <Filter>源文件</Filter>
     </ClCompile>
     <ClCompile Include="..\Chapter2.Canvas\Canvas.cpp">
@@ -60,6 +72,12 @@
       <Filter>头文件</Filter>
     </ClInclude>
     <ClInclude Include="SceneLoader.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
+    <ClInclude Include="..\Chapter10.Patterns\Patterns.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
+    <ClInclude Include="..\Chapter10.Patterns\Patterns.h">
       <Filter>头文件</Filter>
     </ClInclude>
     <ClInclude Include="..\Chapter2.Canvas\Canvas.h">

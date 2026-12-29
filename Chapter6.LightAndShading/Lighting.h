@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../Chapter5.RaySphereIntersections/Shapes.h"
+#include "../Chapter10.Patterns/Patterns.h"
 
 namespace raytracer
 {
@@ -20,26 +21,12 @@ private:
     Color intensity_;
 };
 
-class StripePattern
-{
-public:
-    constexpr StripePattern(const Color& first, const Color& second)
-        : first_(first), second_(second)
-    {
-    }
-
-    Color operator()(const Tuple& point) const;
-
-private:
-    Color first_;
-    Color second_;
-};
-
 constexpr PointLight pointLight(const Tuple& position, const Color& intensity)
 {
     return {position, intensity};
 }
 
 Color lighting(const Material& material, const PointLight& light, const Tuple& position,
-               const Tuple& eyeVector, const Tuple& normalVector, bool inShadow = false);
+               const Tuple& eyeVector, const Tuple& normalVector, bool inShadow = false,
+               const Shape* object = nullptr);
 }

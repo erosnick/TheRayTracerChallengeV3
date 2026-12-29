@@ -4,16 +4,13 @@
 
 namespace raytracer
 {
-Color StripePattern::operator()(const Tuple& point) const
-{
-    const auto stripe = static_cast<long long>(std::floor(point.x()));
-    return stripe % 2 == 0 ? first_ : second_;
-}
-
 Color lighting(const Material& material, const PointLight& light, const Tuple& position,
-               const Tuple& eyeVector, const Tuple& normalVector, bool inShadow)
+               const Tuple& eyeVector, const Tuple& normalVector, bool inShadow,
+               const Shape* object)
 {
-    const Color effectiveColor = material.colorAt(position) * light.intensity();
+    const Color surfaceColor = object ? material.colorAt(*object, position)
+                                      : material.colorAt(position);
+    const Color effectiveColor = surfaceColor * light.intensity();
     const Color ambient = effectiveColor * material.ambient();
 
     if (inShadow)

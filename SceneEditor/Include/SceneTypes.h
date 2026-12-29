@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <vector>
 
@@ -9,6 +10,10 @@
 
 namespace scene_editor
 {
+    inline constexpr std::array<float, 3> kCornflowerBlue{
+        100.0f / 255.0f, 149.0f / 255.0f, 237.0f / 255.0f
+    };
+
     inline constexpr float kMinScale = 0.001f;
     inline constexpr float kNearPlane = 0.05f;
     inline constexpr float kFarPlane = 500.0f;
@@ -17,6 +22,14 @@ namespace scene_editor
     {
         Sphere,
         Plane
+    };
+
+    enum class PatternType
+    {
+        Stripe,
+        Gradient,
+        Ring,
+        Checkers
     };
 
     class Transform
@@ -35,6 +48,28 @@ namespace scene_editor
         glm::vec3 position_{0.0f};
         glm::vec3 rotation_{0.0f};
         glm::vec3 scale_{1.0f};
+    };
+
+    class SurfacePattern
+    {
+    public:
+        bool& Enabled();
+        bool Enabled() const;
+        PatternType& Type();
+        PatternType Type() const;
+        glm::vec3& A();
+        glm::vec3& B();
+        const glm::vec3& A() const;
+        const glm::vec3& B() const;
+        Transform& GetTransform();
+        const Transform& GetTransform() const;
+
+    private:
+        bool enabled_ = false;
+        PatternType type_ = PatternType::Stripe;
+        glm::vec3 a_{1.0f};
+        glm::vec3 b_{0.0f};
+        Transform transform_;
     };
 
     class SurfaceMaterial
@@ -56,6 +91,8 @@ namespace scene_editor
         float Reflective() const;
         float Transparency() const;
         float RefractiveIndex() const;
+        SurfacePattern& Pattern();
+        const SurfacePattern& Pattern() const;
 
     private:
         glm::vec3 color_{1.0f};
@@ -66,6 +103,7 @@ namespace scene_editor
         float reflective_ = 0.0f;
         float transparency_ = 0.0f;
         float refractiveIndex_ = 1.0f;
+        SurfacePattern pattern_;
     };
 
     class PointLight
@@ -178,6 +216,7 @@ namespace scene_editor
     };
 
     const char* ObjectTypeName(ObjectType type);
+    const char* PatternTypeName(PatternType type);
 }
 
 

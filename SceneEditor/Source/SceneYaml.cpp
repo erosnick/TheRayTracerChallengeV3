@@ -70,6 +70,27 @@ namespace scene_editor
             }
         }
 
+        YAML::Node WriteTransform(const Transform& transform, const glm::vec3& scale)
+        {
+            YAML::Node steps(YAML::NodeType::Sequence);
+            steps[0][kTranslate] = Vector(transform.Position());
+            const auto angles = glm::radians(transform.Rotation());
+            for (int axis = 2; axis >= 0; --axis)
+            {
+                if (angles[axis] != 0.0f)
+                {
+                    steps[steps.size()][kRotations[axis]] = angles[axis];
+                }
+            }
+            steps[steps.size()][kScale] = Vector(scale);
+            return steps;
+        }
+
+        YAML::Node WriteTransform(const Transform& transform)
+        {
+            return WriteTransform(transform, transform.Scale());
+        }
+
         YAML::Node WriteObject(const SceneObject& object)
         {
             const bool sphere = object.Type() == ObjectType::Sphere;
@@ -85,6 +106,16 @@ namespace scene_editor
             node["transparency"] = material.Transparency();
             node["refractiveIndex"] = material.RefractiveIndex();
 
+            const auto& pattern = material.Pattern();
+            if (pattern.Enabled())
+            {
+                auto patternNode = node["pattern"];
+                patternNode["type"] = PatternTypeName(pattern.Type());
+                patternNode["a"] = Vector(pattern.A());
+                patternNode["b"] = Vector(pattern.B());
+                patternNode["transform"] = WriteTransform(pattern.GetTransform());
+            }
+
             const auto& transform = object.GetTransform();
             auto scale = transform.Scale();
             if (sphere)
@@ -98,17 +129,7 @@ namespace scene_editor
                 node["size"] = Vector(object.PlaneSize());
             }
 
-            auto steps = node["transform"];
-            steps[0][kTranslate] = Vector(transform.Position());
-            const auto angles = glm::radians(transform.Rotation());
-            for (int axis = 2; axis >= 0; --axis)
-            {
-                if (angles[axis] != 0.0f)
-                {
-                    steps[steps.size()][kRotations[axis]] = angles[axis];
-                }
-            }
-            steps[steps.size()][kScale] = Vector(scale);
+            node["transform"] = WriteTransform(transform, scale);
             return node;
         }
 
@@ -138,14 +159,13 @@ namespace scene_editor
             throw YAML::RepresentationException(step.Mark(), "Unknown transform " + key);
         }
 
-        void ReadTransform(const YAML::Node& node, SceneObject& object)
+        void ReadTransform(const YAML::Node& node, Transform& transform)
         {
             if (!node)
             {
                 return;
             }
 
-            auto& transform = object.GetTransform();
             if (node.IsMap())
             {
                 // Early editor files stored a TRS map in degrees.
@@ -164,10 +184,6 @@ namespace scene_editor
                 {
                     throw YAML::RepresentationException(node.Mark(), "Unsupported transform or zero scale");
                 }
-                if (object.Type() == ObjectType::Sphere)
-                {
-                    transform.Scale() /= object.Radius();
-                }
             }
             else
             {
@@ -182,6 +198,45 @@ namespace scene_editor
                     throw YAML::RepresentationException(node.Mark(), "Invalid position or scale");
                 }
             }
+        }
+
+        void ReadPattern(const YAML::Node& node, SurfacePattern& pattern)
+        {
+            if (!node)
+            {
+                return;
+            }
+            if (!node.IsMap() || !node["type"] || !node["a"] || !node["b"])
+            {
+                throw YAML::RepresentationException(node.Mark(), "Pattern requires a type and two colors");
+            }
+
+            const auto type = node["type"].as<std::string>();
+            if (type == "stripe")
+            {
+                pattern.Type() = PatternType::Stripe;
+            }
+            else if (type == "gradient")
+            {
+                pattern.Type() = PatternType::Gradient;
+            }
+            else if (type == "ring")
+            {
+                pattern.Type() = PatternType::Ring;
+            }
+            else if (type == "checkers")
+            {
+                pattern.Type() = PatternType::Checkers;
+            }
+            else
+            {
+                throw YAML::RepresentationException(node["type"].Mark(), "Unknown pattern " + type);
+            }
+
+            Read(node["a"], pattern.A());
+            Read(node["b"], pattern.B());
+            ReadTransform(node["transform"], pattern.GetTransform());
+            pattern.Enabled() = true;
         }
 
         void ReadObject(const YAML::Node& node, Scene& scene)
@@ -200,7 +255,11 @@ namespace scene_editor
             {
                 throw YAML::RepresentationException(node.Mark(), "Invalid object dimensions");
             }
-            ReadTransform(node["transform"], object);
+            ReadTransform(node["transform"], object.GetTransform());
+            if (sphere && node["transform"].IsSequence())
+            {
+                object.GetTransform().Scale() /= object.Radius();
+            }
 
             const auto values = node["material"] ? node["material"] : node;
             auto& material = object.Material();
@@ -212,6 +271,7 @@ namespace scene_editor
             Read(values["reflective"], material.Reflective());
             Read(values["transparency"], material.Transparency());
             Read(values["refractiveIndex"], material.RefractiveIndex());
+            ReadPattern(node["pattern"] ? node["pattern"] : values["pattern"], material.Pattern());
         }
 
         void ReadCamera(const YAML::Node& node, Camera& camera)

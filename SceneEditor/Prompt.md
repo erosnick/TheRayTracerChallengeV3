@@ -1,0 +1,1108 @@
+# SceneEditor 开发记录
+
+按北京时间记录。折叠区保留原稿，正文记录实际实现。截图仅保留问题描述。
+
+- [首版需求与选型](#design) · [首版实施](#implementation) · [拾取原理](#picking) · [相机排查与修复](#camera) · [后续记录格式](#logging)
+- 代码基线为 `980b900`（编辑器）、`b84e87b`（拾取注释）。第 10 步的相机补丁已应用到工作区，归档时尚未提交。
+
+<a id="design"></a>
+
+## 2026-12-24 · 需求与选型
+
+### 01 · 17:43 · 确定编辑范围
+
+<details>
+<summary>提示词原文</summary>
+
+~~~text
+我想制作一个功能比较简单的编辑器，能够实现以下功能：
+1.使用Modern OpenGL作为渲染API(可以使用GLAD，GLFW和GLM库)。
+2.使用ImGUI作为界面交互，先通过界面按钮实现球体/平面的添加。
+3.添加到场景中的物体位于世界原点，然后能够通过鼠标点击选中，选中会有高亮状态。
+4.实现gizmo功能，包括平移，旋转和缩放(可以使用[*imguizmo*](https://www.google.com/search?newwindow=1\&hl=zh-CN\&sca_esv=6dd8608d58f62d59\&biw=2552\&bih=1316\&sxsrf=AKL5yDi_FEDoDzB9lv3CgDTulQTce1TYAg:1798105342113\&q=imguizmo\&spell=1\&sa=X\&ved=2ahUKEwi3pb2x4OuYAxXCbfUHHXpJJQ8QkeECKAB6BAgzEAE)  )。
+
+先进行前期分析，逐步落实实现细节和步骤，如有疑问进行询问，待我确认之后才开始动工。
+~~~
+
+</details>
+
+首版聚焦球体、平面、鼠标选取和变换。先分析，等用户确认后开发。
+
+### 02 · 17:44 · 增加 YAML 保存与加载
+
+<details>
+<summary>提示词原文</summary>
+
+~~~text
+我想制作一个功能比较简单的编辑器，能够实现以下功能：\
+1.使用Modern OpenGL作为渲染API(可以使用GLAD，GLFW和GLM库)。\
+2.使用ImGUI作为界面交互，先通过界面按钮实现球体/平面的添加。\
+3.添加到场景中的物体位于世界原点，然后能够通过鼠标点击选中，选中会有高亮状态。\
+4.实现gizmo功能，包括平移，旋转和缩放(可以使用[*imguizmo*](https://www.google.com/search?newwindow=1\&hl=zh-CN\&sca_esv=6dd8608d58f62d59\&biw=2552\&bih=1316\&sxsrf=AKL5yDi_FEDoDzB9lv3CgDTulQTce1TYAg:1798105342113\&q=imguizmo\&spell=1\&sa=X\&ved=2ahUKEwi3pb2x4OuYAxXCbfUHHXpJJQ8QkeECKAB6BAgzEAE)  )。
+5.制作好的场景能保存为yaml文件，同时编辑器本身也要能加载yaml场景。
+
+先进行前期分析，逐步落实实现细节和步骤，如有疑问进行询问，待我确认之后才开始动工。
+~~~
+
+</details>
+
+**前期分析**
+
+- 编辑器需要交互帧率。OpenGL 负责实时预览，章节光追器负责离线渲染，二者通过 YAML 交换场景。
+- 球体和平面有解析求交公式。CPU 在局部空间拾取即可，无需从 GPU 回读物体 ID。
+- 多个物体从原点创建，可能完全重合。自动选中新对象，保留对象列表作为另一种选取入口。
+- 光追平面无限延伸。编辑器使用有限网格显示和拾取，保留同一套变换。
+- 初稿建议将欧拉角按度写入专用 YAML。第 06 步改用章节兼容的变换列表和弧度。
+
+<details>
+<summary>展开原始前期分析、方案草图、十步计划与八项确认问题（初稿）</summary>
+
+~~~markdown
+## 前期结论
+
+建议把编辑器作为现有仓库中的独立项目，例如：
+
+`E:\Development\Books\Ray Tracing Series\TheRayTracerChallenge\TheRayTracerChallengeV3.git\SceneEditor`
+
+这样可以保持 Chapter 1–8 的光线追踪代码稳定。当前只做了只读检查，没有修改文件。
+
+首版范围如下：
+
+- Windows x64
+- OpenGL 4.5 Core Profile
+- GLFW 创建窗口和输入
+- GLAD 加载 OpenGL
+- GLM 处理矩阵和相机
+- Dear ImGui 提供界面
+- ImGuizmo 提供变换工具
+- yaml-cpp 保存和加载场景
+- 只支持球体和平面
+- 暂不加入光线追踪渲染
+
+## 建议架构
+
+### 场景数据
+
+```text
+Scene
+ ├── Camera
+ ├── objects
+ └── selectedObjectId
+
+SceneObject
+ ├── id
+ ├── type
+ ├── transform
+ ├── color
+ └── geometryData
+```
+
+对象类型使用枚举：
+
+```text
+Sphere
+Plane
+```
+
+变换包含：
+
+```text
+position
+rotation
+scale
+```
+
+建议内部保存欧拉角，YAML 中也使用角度值，便于阅读和修改。
+
+### OpenGL 渲染
+
+使用一个离屏 framebuffer 渲染编辑器视口：
+
+```text
+Scene objects
+      ↓
+OpenGL framebuffer
+      ↓
+ImGui::Image
+      ↓
+ImGuizmo overlay
+```
+
+渲染内容包括：
+
+- 球体 UV 网格
+- 有限尺寸的平面网格
+- 深度测试
+- 基础光照
+- 选中对象颜色高亮
+- 可选的网格和坐标轴
+
+平面在光线追踪中是无限平面，但 OpenGL 编辑器需要使用有限网格显示。建议默认显示 `20 × 20` 的 XZ 平面，局部法线为 `+Y`。
+
+### 添加对象
+
+界面提供两个按钮：
+
+```text
+Add Sphere
+Add Plane
+```
+
+新对象的初始状态：
+
+```text
+position = (0, 0, 0)
+rotation = (0, 0, 0)
+scale    = (1, 1, 1)
+```
+
+添加后自动选中新对象。
+
+### 鼠标选取
+
+鼠标点击视口后：
+
+1. 将屏幕坐标转换为世界空间射线。
+2. 对球体进行射线求交。
+3. 对有限平面进行射线求交。
+4. 选择最近的命中对象。
+5. 更新选中状态并改变显示颜色。
+
+由于新对象都位于原点，初始对象可能重叠。建议规则是：
+
+- 新添加对象自动选中
+- 点击时选择最近对象
+- 命中距离相同时选择 ID 较新的对象
+
+### Gizmo
+
+ImGuizmo 绑定到当前选中对象：
+
+- Translate
+- Rotate
+- Scale
+
+建议首版使用局部坐标模式，并提供局部坐标和世界坐标切换按钮。Gizmo 修改矩阵后，将结果回写到对象的 `position`、`rotation` 和 `scale`。
+
+### ImGui 布局
+
+```text
+┌──────────────────────────────────────┐
+│ Toolbar  Add Sphere  Add Plane  Save │
+├─────────────┬────────────────────────┤
+│ Scene Tree  │                        │
+│             │      3D Viewport       │
+│             │                        │
+├─────────────┤                        │
+│ Inspector   │                        │
+└─────────────┴────────────────────────┘
+```
+
+Inspector 显示当前对象的：
+
+- 类型
+- 位置
+- 旋转
+- 缩放
+- 颜色
+- 球体半径或平面尺寸
+
+### YAML 格式
+
+建议使用带版本号的编辑器专用格式：
+
+```yaml
+version: 1
+
+camera:
+  position: [0.0, 3.0, 8.0]
+  target: [0.0, 0.0, 0.0]
+
+objects:
+  - id: sphere_1
+    type: sphere
+    transform:
+      position: [0.0, 0.0, 0.0]
+      rotation: [0.0, 0.0, 0.0]
+      scale: [1.0, 1.0, 1.0]
+    radius: 1.0
+    color: [0.8, 0.2, 0.2]
+
+  - id: plane_1
+    type: plane
+    transform:
+      position: [0.0, -1.0, 0.0]
+      rotation: [0.0, 0.0, 0.0]
+      scale: [1.0, 1.0, 1.0]
+    size: [20.0, 20.0]
+    color: [0.6, 0.6, 0.6]
+```
+
+加载器需要：
+
+- 检查 `version`
+- 检查对象类型
+- 为缺少字段提供默认值
+- 报告 YAML 解析错误
+- 加载失败时保留当前场景
+
+后续可以增加从编辑器场景转换为现有 `World`、`Sphere`、`Plane` 的功能。
+
+## 实施阶段
+
+1. 确定项目位置和依赖管理方式。
+2. 创建窗口、OpenGL 上下文和基础 shader。
+3. 接入 ImGui。
+4. 接入 ImGuizmo。
+5. 建立场景对象和球体、平面网格。
+6. 实现添加按钮和视口渲染。
+7. 实现鼠标拾取和选中高亮。
+8. 实现平移、旋转、缩放。
+9. 实现 YAML 保存和加载。
+10. 添加最小验证场景和构建运行说明。
+
+## 需要你确认
+
+请确认以下选择：
+
+1. 是否在现有仓库中创建独立的 `SceneEditor` 项目。
+2. 构建方式使用哪一种
+   - 现有 Visual Studio `slnx` 项目
+   - 独立 CMake 项目
+   - CMake 生成 Visual Studio 工程
+3. 依赖采用哪种方式
+   - vcpkg
+   - Git 子模块
+   - 手动放置第三方源码
+4. 首版是否先独立于现有光线追踪 `World`、`Sphere`、`Plane` 类型。
+5. 平面是否使用有限 `20 × 20` 网格显示。
+6. 是否需要首版加入相机轨道旋转、平移和缩放。
+7. 对重叠对象是否采用“自动选中新对象，点击时选择最近对象”的规则。
+8. 保存和加载是否使用文件路径输入，还是需要 Windows 文件选择对话框。
+
+确认后我再开始创建工程和代码。
+~~~
+
+</details>
+
+### 03 · 17:57 · 确认方案并开始实施
+
+<details>
+<summary>提示词原文</summary>
+
+~~~text
+1.将SceneEditor作为解决方案的项目。
+2.暂时使用现有slnx项目。
+3.Git子模块。
+4.可以先独立于现有Object类型，只要OpenGL版本满足能保存光线追踪所需的属性即可。
+5.平面也可以进行变换。
+6.假如基础的fly camera。
+7.是的。
+8.使用Windows文件选择对话框。
+
+可以先按照上面的分析和建议进行第一版的实现，有疑问可以进行询问。
+~~~
+
+</details>
+
+| 确认项 | 实施决定 |
+| --- | --- |
+| 项目与构建 | 独立 `SceneEditor` 项目，加入现有 [解决方案](../TheRayTracerChallenge.slnx)，Windows x64、C++20、v145 |
+| 依赖 | [Git 子模块](../.gitmodules) 管理 GLFW、GLAD、GLM、Dear ImGui、ImGuizmo 和 yaml-cpp |
+| 数据 | 编辑器对象独立于光追类型，保存几何、变换、材质、相机和点光源 |
+| 平面 | 默认 20 × 20，位于局部 XZ 平面，法线 +Y，支持平移、旋转、缩放 |
+| 相机 | 采用 Fly Camera，取代初稿中的轨道相机建议 |
+| 选取 | 新对象自动选中。点击取最近命中，等距取后加入者 |
+| 文件 | Windows 原生打开和保存对话框 |
+
+<a id="implementation"></a>
+
+## 2026-12-24 · 首版实施
+
+### 04 · 19:04 · 分离编辑器与依赖
+
+> 先把SceneEditor的项目目录组织一下，现在编辑器文件和第三方依赖库的混在一起了
+
+源码与依赖混排，查找和维护困难。同步整理磁盘目录、[项目文件](SceneEditor.vcxproj) 和 [VS 筛选器](SceneEditor.vcxproj.filters)。
+
+```text
+SceneEditor/
+├── Include/          编辑器头文件
+├── Source/           编辑器实现与入口
+└── SceneEditor.vcxproj
+ThirdParty/
+├── Generated/glad/   OpenGL 加载器生成文件
+└── 各依赖子模块
+```
+
+已通过 VS 2026 MSBuild 的 Debug x64 构建。
+
+### 05 · 19:37 · 排查首次启动布局
+
+> 继续推进
+
+启动后面板叠在左上角。[EditorApp::SetupDock](Source/EditorApp.cpp) 在首次取得有效尺寸时用 DockBuilder 建立布局。顶部为工具栏，左侧为场景树，中间为视口，右侧为属性面板，底部为状态栏。下一步用渲染回读确认布局。
+
+### 06 · 21:00 · 跑通编辑、预览与存取
+
+> 继续推进，如有疑问先暂存，先跑通现有设计
+
+**原定十步与实际落点**
+
+| 步骤 | 实施内容 | 关键文件或入口 |
+| --- | --- | --- |
+| 1 | 在现有解决方案接入项目，固定依赖版本 | [SceneEditor.vcxproj](SceneEditor.vcxproj) |
+| 2 | GLFW 创建 OpenGL 4.5 Core 上下文，GLAD 加载接口，编译 GLSL | [main.cpp](Source/main.cpp) · [EditorApp::Init](Source/EditorApp.cpp) |
+| 3 | 接入 ImGui 的 GLFW、OpenGL 后端和停靠布局 | [DrawUi](Source/EditorApp.cpp) |
+| 4 | 每帧初始化 ImGuizmo，绑定视口矩形及当前相机 | [DrawGizmo](Source/EditorApp.cpp) |
+| 5 | 建立相机、点光源、对象和材质，生成 UV 球与平面网格 | [SceneTypes.h](Include/SceneTypes.h) · [CreateMeshes](Source/Renderer.cpp) |
+| 6 | `+ Sphere`、`+ Plane` 在原点创建对象。离屏绘制网格、Phong 光照和深度，再由 `ImGui::Image` 显示 | [Scene::Add](Source/SceneTypes.cpp) · [Renderer::Render](Source/Renderer.cpp) |
+| 7 | 通过视口射线或场景树选中对象，金色高亮，点击空白清除选中 | [Renderer::Pick](Source/Renderer.cpp) |
+| 8 | 支持 Move、Rotate、Scale。仅回写当前操作分量，拖动时暂停拾取 | [DrawGizmo](Source/EditorApp.cpp) · [Transform::SetMatrix](Source/SceneTypes.cpp) |
+| 9 | 通过 Windows 宽字符文件对话框选择路径，由 yaml-cpp 读写 | [SceneFile](Source/EditorApp.cpp) · [SceneYaml.cpp](Source/SceneYaml.cpp) |
+| 10 | 使用章节样例、中文路径和隐藏窗口验证，后续补充双球回归场景 | [第 09 步](#camera) |
+
+**交互细节**
+
+- 右键转向，WASD 移动，Q/E 下降和上升，中键平移，滚轮调速。
+- 平移和旋转支持 Local / World。默认视角下 X 轴缩放手柄难以命中，改用 `ImGuizmo::SCALEU`，缩放固定在局部空间。
+- 变换顺序为 `T × Rz × Ry × Rx × S`。绘制与拾取共用模型矩阵，球半径或平面尺寸在局部空间生效。
+
+**场景读写**
+
+| 数据 | 实际约定 |
+| --- | --- |
+| 相机与光源 | `version: 1`，相机保存分辨率、`field_of_view`、`from/to/up`，点光源保存 `position/intensity` |
+| 角度 | 属性面板用度，YAML 中 `field_of_view` 和 `rotate_x/y/z` 用弧度。按列表顺序右乘变换矩阵 |
+| 几何 | 球半径乘入导出缩放，回读时除回半径。平面 `size` 只控制预览和拾取 |
+| 材质 | 保存 `color`、`ambient`、`diffuse`、`specular`、`shininess`、`reflective`、`transparency`、`refractiveIndex`。Chapter8 当前读取颜色、漫反射和高光系数 |
+| 兼容与失败处理 | 可读取无版本号章节场景和早期 TRS 映射。先解析临时场景，成功后替换并清除选中。保存先写同目录临时文件，再替换目标 |
+
+**当时的验证**
+
+- Debug、Release x64 均构建成功。RTX 2060 隐藏窗口测试覆盖新增、拾取、高亮、三种变换和相机输入，未报告 OpenGL 错误。
+- Chapter8 六对象样例通过中文路径保存、重载及材质抽查。Windows 文件对话框的完整人工操作流程尚未验证。
+
+<a id="picking"></a>
+
+## 2026-12-25 · 拾取原理
+
+### 07 · 09:53 · 从点击到物体 ID
+
+> 能详细讲解一下Pick函数的原理吗
+
+[HandleViewportInput](Source/EditorApp.cpp) 在视口左键点击时调用 [Renderer::Pick](Source/Renderer.cpp)。这一步是原理讲解。
+
+1. 扣除视口原点，按宽高转换到 NDC，反转 Y。
+2. 对近裁剪面 `z = -1` 逆投影，得到世界射线。
+3. 通过逆模型矩阵将射线变到物体局部空间。起点用 `w = 1`，方向用 `w = 0`。局部方向保留长度，使不同缩放下的命中参数仍可直接比较。
+4. 单位球取最近非负根。平面求 `y = 0` 的交点，剔除平行射线和超出局部半宽 0.5 的交点。
+5. 在近远裁剪范围内保留最近命中。等距时后遍历者覆盖前者。未命中时调用方用初始 ID 0 清除选中。
+
+### 08 · 10:29 · 拆解逆投影
+
+**提示词原文**
+
+~~~text
+```cpp
+const glm::vec3 ray =
+    glm::mat3(inverseView)
+    * glm::vec3(nearPoint)
+    / nearPoint.w;
+
+这段不是很理解，需要进一步讲解
+```
+~~~
+
+相机空间原点就是眼睛。齐次除法得到的近裁剪面点也表示从眼睛到该点的位移。只旋转位移，最后加一次相机位置。
+
+```cpp
+const glm::vec3 nearView = glm::vec3(nearPoint) / nearPoint.w;
+const glm::vec3 cameraToNear = glm::mat3(inverseView) * nearView;
+const glm::vec3 rayOrigin = camera.Position() + cameraToNear;
+const glm::vec3 rayDirection = glm::normalize(cameraToNear);
+```
+
+`b84e87b` 在 [Renderer.cpp](Source/Renderer.cpp) 保留了分步写法和注释。
+
+<a id="camera"></a>
+
+## 2026-12-25 · 相机排查与修复
+
+### 09 · 11:40 · 对照 OpenGL 与 Chapter8
+
+> 测试发现两边场景光源和视角有不一致的情况，排查一下问题。
+
+截图中红绿球、高光及墙地交线一起水平翻转。两份 YAML 逐字节相同，两个加载器均读到光源 `(-6, 9, 6)`、强度 `(1, 1, 1)`。原版重渲染结果与现场 PPM 一致。
+
+| 差异 | 原因 | 处理 |
+| --- | --- | --- |
+| 左右翻转 | [rayForPixel](../Chapter7.MakingAScene/Camera.cpp) 用 `halfWidth_ - xOffset`，画面左侧对应正 X，OpenGL 对应负 X | 第 10 步校正 |
+| 物体大小 | [viewTransform](../Chapter4.Transformations/Transformations.h) 的横纵轴长度为 0.974386，实际水平 FOV 约 56.23°，编辑器为 55° | 第 10 步校正 |
+| 墙面高光 | 编辑器按 715 × 621 面板投影，1280 × 720 输出范围较窄，高光落在画面上方 | 待统一预览宽高比 |
+| 明暗与阴影 | [预览着色器](Source/Renderer.cpp) 应用 Gamma 2.2 并叠加选中高亮。[PPM](../Chapter2.Canvas/Canvas.cpp) 写线性颜色，[光追世界](../Chapter7.MakingAScene/World.cpp) 计算遮挡 | 待统一颜色输出，预览暂无阴影 |
+
+同为 1280 × 720 时，临时校正相机后，441 条采样射线的最大单位方向差约 `2.49 × 10⁻⁸`，两球高光位置偏差均小于 1 像素。
+
+<details>
+<summary>展开双球回归场景（编辑器导出的 YAML 快照）</summary>
+
+~~~yaml
+version: 1
+camera:
+  horizontal_size: 1280
+  vertical_size: 720
+  field_of_view: 0.959931076
+  from: [2.47954679, 3.3837893, 11.1621714]
+  to: [1.95680463, 1.46238923, 2.8534708]
+  up: [0, 1, 0]
+light:
+  position: [-6, 9, 6]
+  intensity: [1, 1, 1]
+objects:
+  - type: sphere
+    color: [1, 0, 0.180392161]
+    ambient: 0.100000001
+    diffuse: 0.899999976
+    specular: 0.899999976
+    shininess: 200
+    reflective: 0
+    transparency: 0
+    refractiveIndex: 1
+    radius: 1
+    transform:
+      - translate: [0, 1, 0]
+      - scale: [1, 1, 1]
+  - type: plane
+    color: [0.449999988, 0.550000012, 0.649999976]
+    ambient: 0.100000001
+    diffuse: 0.899999976
+    specular: 0.899999976
+    shininess: 200
+    reflective: 0
+    transparency: 0
+    refractiveIndex: 1
+    size: [20, 20]
+    transform:
+      - translate: [0, 0, 0]
+      - scale: [1, 1, 1]
+  - type: sphere
+    color: [0.180392161, 1, 0.180392161]
+    ambient: 0.100000001
+    diffuse: 0.899999976
+    specular: 0.899999976
+    shininess: 200
+    reflective: 0
+    transparency: 0
+    refractiveIndex: 1
+    radius: 1
+    transform:
+      - translate: [3.04907918, 1, 0]
+      - scale: [1, 1, 1]
+  - type: plane
+    color: [0.449999988, 0.550000012, 0.649999976]
+    ambient: 0.100000001
+    diffuse: 0.899999976
+    specular: 0.899999976
+    shininess: 200
+    reflective: 0
+    transparency: 0
+    refractiveIndex: 1
+    size: [20, 20]
+    transform:
+      - translate: [0, 2.13409493e-07, -4.88224077]
+      - rotate_x: 1.57079637
+      - scale: [1, 1, 1]
+~~~
+
+</details>
+
+### 10 · 11:57 · 应用相机补丁
+
+> 应用修复补丁。
+
+仅修改 [Chapter8 的加载器](../Chapter9.Planes/SceneLoader.cpp)，保留原书的相机和视图变换。对 `version: 1` 场景，取视图矩阵首行前三项的长度 `s`，检查其有限且大于零，再左乘 `scaling(-1/s, 1/s, 1)`。负号校正 X，除以 `s` 恢复横纵单位长度。
+
+**验证结果**　Release x64 构建通过。编辑器双球场景与校正参考图逐字节一致，原书无版本号场景与修复前逐字节一致。原始 PPM 保留。
+
+<a id="logging"></a>
+
+## 2026-12-25 · 归档约定
+
+### 11 · 11:59 · 建立持续备份
+
+**提示词原文**
+
+~~~text
+将目前为止SceneEditor实现的提示词，前期分析和实施方案保存为MD文档备用，后面实施每一步都这样写入备份文档。\
+~~~
+
+**前期分析**　原始方案与当前实现有差异，临时文件也可能丢失。保留原稿、实际决策和可复现的 YAML 快照。
+
+**实施方案**　已在仓库根目录的 [AGENTS.md](../AGENTS.md) 记录追加规则。每个实施步骤按时间追加。同一请求的后续步骤可引用提示词编号，更正另起条目。
+
+**验证结果**　已核对 11 条提示词、前期方案和文档链接。从本文提取双球 YAML，用 Chapter8 Release x64 重渲染，PPM 与校正参考图逐字节一致。
+
+**复现方法**　将第 09 步的 YAML 存为独立目录下的 `scene.yaml`。在该目录运行已构建的 `Chapter9.Planes.exe`，避免覆盖已有的 `sphere.ppm`。本次输出的 SHA-256 为 `346adf6d7ea8ecbc06a8f117d084626cc42df1ada457d286c8280c3adf14036a`。
+
+**后续条目模板**
+
+```markdown
+### 编号 · 日期时间 · 主题
+
+> 用户提示词原文或本次提示词编号
+
+**前期分析**　现状、约束和原因。
+
+**实施方案**　步骤、涉及文件、实际改动与偏差。
+
+**验证结果**　实际运行的检查、结果、未验证项与遗留问题。
+```
+
+## 2026-12-25 · 变换快捷键、删除与 Undo/Redo
+
+### 12 · 14:30 · 前期分析与待确认方案
+
+<details>
+<summary>提示词原文</summary>
+
+~~~text
+进一步添加以下功能，后续添加功能都保持前期分析，细节询问，方案确定的步骤进行：
+1.选中物体时，按W切换到平移，按S切换到缩放，按R切换到旋转。
+2.加入删除物体的功能。
+3.针对删除，物体变换，加入Undo/Redo功能。
+~~~
+
+</details>
+
+**当前代码检查**
+
+- `W/S` 当前用于 Fly Camera 前进和后退，`R` 未占用。
+- Inspector 已有 `Delete object` 按钮，但没有 `Delete` 键。
+- `Scene::DeleteSelected()` 直接删除并清空选中，没有历史记录。
+- Inspector 拖动和 Gizmo 拖动都是多帧操作，需要合并成一次 Undo。
+- 变换通过引用直接修改，历史需要在编辑器层围绕一次交互建立快照。
+
+**候选实施方案**
+
+1. 仅在视口激活、未输入文本、未右键飞行、未拖动 Gizmo 时，`W/S/R` 切换 Move、Scale、Rotate。右键飞行时保留 `W/S` 相机移动。
+2. 保留 Inspector 删除按钮，增加 `Delete` 键。
+3. 每次拖动或删除只生成一条历史记录。保存和加载后清空历史。
+4. 撤销删除时恢复对象 ID 和 
+extId`，保持选中状态可重现。
+5. 首版只记录添加、删除、Gizmo/Inspector 变换，不记录材质、相机和灯光。
+6. 使用有上限的对象快照历史，默认最多 100 条。
+
+**待确认**
+
+- `W/S/R` 的作用范围，以及右键飞行时是否继续保留 `W/S`。
+- 删除是否同时支持 Inspector 按钮和 `Delete` 键，删除后清空还是转移选中。
+- Undo/Redo 使用的快捷键。
+- 历史是否包括添加、半径、平面尺寸，还是只包括删除和变换。
+- 历史容量是否设为 100 条。
+- 是否在工具栏加入 Undo/Redo 按钮。
+
+确认后再实施。此条目暂不修改功能代码。
+
+### 13 · 14:30 · 方案确认
+
+> 1.W/S/R仅在选中物体时生效
+> 2.默认使用Del键删除，需要二次确认，选中的物体删除之后，清空选中状态
+> 3.Ctrl +Z / Ctrl + Y
+> 4.暂时先记录物体的变换和删除，历史记录50
+> 5.加入工具栏按钮
+
+**确定方案**
+
+- `W/S/R` 仅在存在选中对象且未进入右键飞行状态时切换 Move、Scale、Rotate。文本输入和 ImGui 控件激活时不拦截按键。
+- Inspector 保留删除入口，增加 `Delete` 键。两者都打开确认弹窗，确认后删除当前对象并清空选中。
+- `Ctrl+Z` 撤销，`Ctrl+Y` 重做，工具栏同步提供 Undo、Redo 按钮。
+- 仅记录对象的位置、旋转、缩放以及删除。相机、灯光、材质、选择变化暂不记录。
+- 历史最多保存 50 条，超出后丢弃最旧记录。一次 Gizmo 拖动或 Inspector 变换编辑只生成一条记录。
+- YAML 成功加载后清空历史。撤销删除恢复原对象 ID、对象顺序、
+extId` 和删除前选中状态。
+
+**实施步骤**
+
+1. 为 `Scene` 增加只包含对象数据的快照接口，避免历史回滚相机和灯光。
+2. 在 `EditorApp` 增加 50 条 Undo/Redo 栈和一次编辑会话状态。
+3. 接入 `W/S/R`、`Delete`、`Ctrl+Z`、`Ctrl+Y` 和工具栏按钮。
+4. 将 Inspector 变换和 Gizmo 拖动接入单次历史记录。
+5. 为删除增加确认弹窗，成功删除后清空选择。
+6. 构建并验证快捷键、确认删除、撤销重做和历史上限。
+
+### 14 · 15:05 · 实施与验证
+
+**实际改动**
+
+- `Scene::Snapshot` 只保存对象列表、选中 ID 和 
+extId`，用于回滚对象变换与删除。
+- `EditorApp` 增加容量为 50 的 Undo/Redo 栈。新编辑清空 Redo，超限丢弃最早记录。
+- `W/S/R` 仅在有选中物体时切换平移、缩放、旋转。选中物体后普通飞行模式不再用 `W/S` 移动相机，右键飞行仍保留相机移动。
+- `Delete` 键和 Inspector 按钮均打开二次确认弹窗。确认后删除对象并清空选中状态。
+- `Ctrl+Z`、`Ctrl+Y` 和工具栏 Undo/Redo 按钮已接入。
+- Gizmo 拖动、Inspector 位置/旋转/缩放编辑各生成一条历史记录。相机、灯光、材质和对象添加暂不记录。
+- YAML 成功加载后清空历史。删除撤销会恢复对象 ID、顺序、选中状态和 
+extId`。
+
+**验证结果**
+
+- Debug x64 和 Release x64 构建通过。
+- 隐藏窗口测试覆盖 W/S/R、删除确认、删除后清空选中、Gizmo 变换 Undo/Redo、Inspector 变换 Undo/Redo 和工具栏 Undo。
+- OpenGL 错误计数为 0。
+- 未提交 Git commit。已有 Chapter8、`.vs`、场景文件和未跟踪文件保持不变。
+
+**遗留问题**
+
+- 当前历史范围按确认方案执行，不包含对象添加、材质、相机和灯光。
+
+## 2026-12-25 · 新建场景与滚轮镜头
+
+### 15 · 前期分析与方案确认
+
+**提示词原文**
+
+~~~text
+1.加入新建场景按钮，如果场景有未保存的操作，进行提示。
+2.鼠标滚轮前/后添加拉近/拉远摄像机的功能。
+~~~
+
+**前期分析**
+
+- 工具栏已有打开和保存 YAML，但没有新建入口。
+- 当前滚轮只调整飞行速度。
+- YAML 同时保存场景、相机和灯光，因此未保存状态需要覆盖这些内容。
+- 现有 Undo/Redo 只覆盖物体变换和删除，不能作为完整的未保存判断。
+
+**确定方案**
+
+- 新建场景清空物体和选中状态，重置相机、灯光、Undo/Redo，并将路径重置为 `scene.yaml`。
+- 记录物体、材质、相机和灯光的修改。保存或加载成功后清除脏标记。
+- 新建时若有未保存修改，显示 `Save / Discard / Cancel`。保存取消或失败时不新建。
+- 普通视口状态下滚轮沿视线方向拉近或拉远。右键飞行状态下继续调整移动速度。
+
+**实施步骤**
+
+1. 为 `EditorApp` 增加脏标记和新建场景状态。
+2. 增加 `New Scene` 按钮及未保存确认弹窗。
+3. 接入场景、材质、相机和灯光修改的脏标记。
+4. 增加普通视口滚轮镜头拉近/拉远，保留右键飞行调速。
+5. 构建并验证新建确认流程、保存分支和滚轮输入。
+
+### 16 · 15:40 · 新建场景与滚轮镜头实施
+
+> 需求与确认方案见第 15 步。
+
+**实际改动**
+
+- [EditorApp](Source/EditorApp.cpp) 在点击 `New Scene` 时比较上次保存、加载或新建后的场景。检查物体、材质、灯光及相机，忽略选择、编辑器 ID 和飞行速度。
+- 有改动时显示 `Save / Discard / Cancel`。保存成功或选择放弃后才重置。取消、保存对话框取消或写入失败都保留原场景。
+- 新建清空物体、选择和撤销重做记录，恢复默认相机、灯光及文件名 `scene.yaml`。打开文件和退出沿用原流程。
+- [Camera](Source/SceneTypes.cpp) 沿视线同步移动相机和目标点。滚轮每格移动 0.5 个世界单位，保持 FOV。按住右键时滚轮调速。
+
+**排查与修正**
+
+- 新建弹窗的打开和绘制统一到工具栏所在的 ImGui 窗口，确保弹窗 ID 一致。
+- 鼠标静止时跳过旋转计算，避免重算目标点产生舍入误差。调速前后的 YAML 已逐字节比对。
+
+**验证结果**
+
+- Debug、Release x64 构建通过。Release 启动后正常关闭，退出码为 0。
+- Debug 隐藏窗口共验证 447 帧，OpenGL 错误为 0。使用 Windows 对话框验证取消、保存和重新打开。通过测试程序传入不存在的目录，验证写入失败后场景和历史保留。
+- 已验证放弃后重置、撤销回保存状态、仅改变选择或速度、物体增删与变换、尺寸、材质、灯光、分辨率和 FOV。前后滚动的相机位移符合预期，反向滚回后测试视口像素一致。
+
+## 2026-12-25 · 新增物体配色
+
+### 17 · 15:47 · 前期分析与候选方案
+
+> 添加一个开关，添加物体的时候是否使用随机颜色(不是真正的随机，而是随机出让人愉悦的色系)。
+
+**前期分析**　手动添加和加载 YAML 都会调用 `Scene::Add`。将配色限定在 `EditorApp::AddObject` 内，保留旧文件缺省颜色。开关属于编辑器偏好，切换时不修改场景。
+
+**候选方案**　在添加按钮旁提供 `Random Color`。每轮打乱 8 色，避免连续同色。颜色可在 Inspector 修改，并按原格式写入 YAML。
+
+**配色预览**　用现有 OpenGL 视口在相同光照下渲染三组球体，按着色器的 2.2 次幂转换输入色值。以下为预览用 RGB 十六进制色值。
+
+- A 柔和彩色　`F08F85 F3B473 EDD074 A3CE8A 63C4B3 78B6E6 AA9AE3 E493B6`
+- B 清凉蓝绿　`87C8AC 61BABA 73C6DB 78AADC 8992CD A9A0CF B8B6D1 A6BBC9`
+- C 明快彩色　`F35E67 FF913C F7C534 90C84C 20BA9E 428FEE 9A69DF EC64A0`
+
+**待确认**　配色、初始开关状态、适用物体。
+
+### 18 · 15:50 · 方案确认
+
+> 三组配色都保留，做成下拉框选择。
+> 新建或打开场景时保留选择。
+> 所有新增物体都使用配色。
+
+用户选择默认关闭。开启后，球体和平面共用当前色板。
+
+**实施方案**　在添加按钮旁放置开关与三组带色样的下拉选项。初始选中 A，切换色板后重新洗牌。仅手动添加时取色，新建和打开保留当前设置。验证小窗口布局、连续取色、跨场景保持以及 YAML 读写。
+
+### 19 · 15:56 · 配色开关实施与验证
+
+> 需求见第 17 步，确认方案见第 18 步。
+
+**实际改动**　[EditorApp.h](Include/EditorApp.h) 与 [EditorApp.cpp](Source/EditorApp.cpp) 增加私有配色状态和取色逻辑。工具栏提供 `Random Color` 及带色样的 `Soft / Cool / Vivid` 下拉框，分别对应 A、B、C。启动时关闭，预选 Soft。窄窗口下 Gizmo 控件整体换行。
+
+- 球体和平面共用一轮 8 色。切换色板后重新洗牌，换轮时避免连续同色。按视口的 2.2 次幂转换将色样写入材质。
+- 开关和选择仅在本次运行中保留。新建和打开场景不重置偏好，切换偏好不触发未保存提示。YAML 只保存物体实际颜色。
+
+**验证结果**　Debug、Release x64 构建通过。Debug 隐藏窗口检查了 1280×720 与 1024×600 的布局，OpenGL 错误为 0。
+
+- 三组色板各连续添加 17 个物体，检查了两轮完整取色及换轮边界。
+- 验证了默认颜色、开关切换、新建与加载、旧 YAML 缺省色、撤销删除。通过 Windows 对话框保存并重新打开后，已有颜色保持不变，新增物体采用当前色板。
+
+### 20 · 16:27 · PPM 伽马校正方案
+
+> 先对PPM输出也进行伽马校正
+
+**分析与实施方案**　SceneEditor 在光照和裁剪后使用 `pow(value, 1 / 2.2)`。在 Canvas 的 PPM 通道量化处应用相同转换。颜色仍在线性空间存于 Canvas，负值和超范围值仍先裁剪。更新 PPM 像素与长行测试，运行 Chapter2 Canvas RunTest。Chapter8 验证在临时工作目录写出 PPM，保留现有 `sphere.ppm`。
+
+**实施与验证**　`Canvas::ppmChannel` 先裁剪，再用 `pow(channel, 1 / 2.2)` 编码。`pixelAt` 和 Canvas 内部颜色保持线性。
+
+- Chapter2 RunTest 通过，210 条断言、8 个测试用例。
+- Chapter8 Release 构建和 1280×720 临时渲染通过。采样点 `(641,617)` 从已有 PPM 的 `(155,59,94)` 映射到 `(203,131,162)`。原工作区 `sphere.ppm` 未被本次渲染覆盖。
+- `git diff --check` 通过。Chapter8 原有场景和 PPM 修改保持原样。
+
+### 21 · 16:43 · Compute Shader 光追视口前期分析
+
+> 添加另一个Viewport，使用Computer Shader渲染同一个场景的光追效果。
+
+**现状**　编辑器使用 OpenGL 4.5 Core、GLAD 和 ImGui DockSpace。现有 Renderer 为光栅化 FBO。编辑器场景含可变换球体、有限平面、Phong 材质、点光源、反射和透明参数。Chapter 7 CPU 光追已有球体/无限平面相交、Phong、阴影、反射和折射实现，可供语义参考。
+
+**候选方案**　新增可停靠 `Ray Trace` 视口，默认与现有 `Viewport` 并排。新 compute renderer 使用独立输出纹理和 SSBO，将同一场景与相机数据实时上传/派发。两视口共享相机数据，各自按显示区域计算宽高比。现有视口继续处理拾取和 Gizmo，光追视口只显示结果。首版用每像素单射线，不做随机采样和渐进累积。
+
+**待确认**
+
+- 光照范围是否包含硬阴影、反射和折射。推荐以 Phong + 硬阴影起步，第二步再做反射/折射。
+- 平面是否按编辑器当前有限 `planeSize` 求交，还是按 Chapter 8 的无限平面。
+- 是否接受并排显示、共享相机、光追视口只读这一布局。
+- 是否接受首版无抗锯齿，场景变动后实时重新计算。
+
+确认后再实施，并继续分步记录改动和验证。
+
+### 22 · 16:47 · 方案确认与实施步骤
+
+> Phong 光照 + 硬阴影；有限平面遵守 `planeSize`；视口并排共享相机且光追视口只读；每像素一条射线、无抗锯齿、实时重算。
+
+**确定范围**　支持当前编辑器场景的球体与有限平面、TRS 变换、颜色、Phong 参数、单点光源和硬阴影。先不实现反射、折射、抗锯齿和渐进累积。两视口共用相机状态，按各自宽高比生成射线。拾取、Gizmo 与飞行输入仍由现有 Viewport 处理。
+
+**实施步骤**
+
+1. 新增 ComputeRenderer，管理计算程序、动态场景 SSBO 和输出纹理。
+2. 在 EditorApp DockSpace 加入并排 `Ray Trace` 窗口，随面板尺寸调整纹理与派发尺寸。
+3. 上传对象逆变换、法线变换和材质，计算球体/有限平面最近命中、Phong 光照及点光硬阴影。
+4. 用同一场景、光源和相机状态每帧渲染，输出伽马与 SceneEditor 一致。
+5. Debug/Release 构建并验证窗口布局、几何/光照、实时更新和 OpenGL 错误。
+
+### 23 · 17:14 · Compute Shader 光追视口实施
+
+> 需求和确认范围见第 21、22 步。
+
+**实际改动**
+
+- 新增 [ComputeRenderer](Source/ComputeRenderer.cpp) 与头文件。每帧上传同一 Scene 的对象逆变换、法线变换、颜色和 Phong 参数到 SSBO。Compute Shader 对球体和按 `planeSize` 缩放的有限平面逐像素求交，计算点光源 Phong 和硬阴影，并按 `1/2.2` 转换写入输出纹理。
+- 新增可停靠 `Ray Trace` 视口，与原 Viewport 默认并排。共享相机、场景和点光，按各自窗口比例重建射线。原视口继续负责 Gizmo、拾取和飞行输入，光追视口只显示。
+- 派发尺寸通过查询 Compute Shader 的本地工作组尺寸取得。视口大小变化时重建图像纹理，场景和视图每帧实时更新。
+
+**验证结果**
+
+- Debug、Release x64 构建通过。Release 启动并正常关闭，退出码 0。
+- NVIDIA RTX 2060 / OpenGL 4.5 下实测 Compute 着色器编译和派发。隐藏窗口测试覆盖 1280×720、1024×600 和 Chapter8 三物体场景，两种尺寸下 GL 错误均为 0。
+- Chapter8 场景中两视口使用同一组对象、相机和光源。光线追踪视口可见有限地面与球体硬阴影。
+
+**首版限制**　未实现反射、折射、抗锯齿、渐进采样及选中描边。光追视口每帧重算，场景变大时 GPU 成本会增加。
+
+### 24 · 2026-12-25 · 保存与未保存提示
+
+> Save Scene按钮是另存为，将Save和Save As分开来，并且添加Ctrl + S保存的快捷键。
+>
+> 关闭编辑器时如有未保存的变动，进行提示。
+>
+> 场景有改动时，添加星标提示。
+
+**确认范围**　星标同时显示在窗口标题和工具栏。Save 写入已关联路径，首次保存使用 Save As；Save As 始终弹出文件对话框。快捷键为 Ctrl+S 和 Ctrl+Shift+S。New、Open YAML 与关闭窗口遇到未保存改动时，均显示 Save / Discard / Cancel。保存取消或失败时保留当前操作和确认框。
+
+**实施步骤**
+
+1. 拆分当前保存、另存为和打开行为，记录当前场景是否关联文件路径。
+2. 增加保存快捷键与标题、工具栏星标，并复用脏状态比较。
+3. 将 New、Open 和窗口关闭接入统一未保存确认流程。
+4. 构建 Debug/Release 并运行差异检查。
+
+**实际改动**
+
+- 工具栏拆分为 Save 与 Save As。新场景首次保存走文件对话框，加载或另存后 Save 写回当前 YAML 路径。
+- 加入 Ctrl+S 与 Ctrl+Shift+S。根据 `IsDirty()` 在窗口标题与工具栏显示星标。
+- New、Open YAML、窗口关闭共用 Save / Discard / Cancel 确认框。关闭请求会先被 GLFW 拦截，确认后才退出。
+
+**验证结果**
+
+- SceneEditor Debug、Release x64 构建通过。
+- Release 启动通过。干净场景收到 WM_CLOSE 后退出码为 0。
+- 添加球体后标题和工具栏星标均可见。脏场景收到 WM_CLOSE 后显示确认框，选择 Discard 后退出码为 0。
+- `git diff --check` 通过。
+
+**未单独验证**　Save As 对话框中的实际写入、取消和失败分支未做交互测试。
+### 25 · 2026-12-25 · 章节归属更正
+
+> 之前章节代码划分错误，应该是Chapter8.Shadows，Chapter9.Planes，目前应该把Chapter 8的内容写入了Chapter7，根据历史记录修正一下
+
+**历史核对**　提交 `e54e3e1` 标题为 `Chapter 8 Planes`，创建了原 `Chapter8.Planes` 项目，同时改动了 Chapter7 的渲染入口。此后 `World::isShadowed` 和阴影测试仍位于 Chapter7。平面项目的根命名空间已写为 `Chapter9Planes`，证实目录编号未同步。
+
+**修正范围**　Chapter7 保留无阴影着色、场景 YAML、相机、渲染、多线程及既有反射/折射。新建 Chapter8.Shadows，承载阴影 World 和原有 5 条阴影测试。原平面项目移动并改名为 Chapter9.Planes，加载场景使用 Chapter8.Shadows 的阴影实现。同步更新解空间和本记录中已失效的平面项目路径。
+
+**实施步骤**
+
+1. 从 Chapter7 移出阴影接口、实现和测试，新增独立的 ShadowWorld。
+2. 将原平面项目及场景文件迁入 Chapter9.Planes。
+3. 将 Chapter8.Shadows 和 Chapter9.Planes 注册到解空间并修正依赖。
+4. 构建并运行 Chapter7、Shadows 与 Planes 测试，检查差异。
+**实际改动**
+
+- Chapter7 `World` 删除阴影查询，`shadeHit` 使用无阴影光照。原 5 条阴影测试移至新 `Chapter8.Shadows/ShadowWorld`。
+- 反射与折射递归留在两个 World 实现中。Chapter7 两个依赖阴影的透明地板场景测试改为无阴影期望值。
+- 原 Chapter8 平面项目、加载器、场景和测试迁至 Chapter9.Planes。加载器改用 `ShadowWorld`，保留有限平面 YAML 场景行为。
+- 解空间注册 Chapter8.Shadows 与 Chapter9.Planes。两个新项目均提供 RunTest 配置。修正本记录中旧 Chapter8 平面路径。
+
+**验证结果**
+
+- Chapter7 Debug、Release、RunTest x64 构建通过，26 个测试全部通过。
+- Chapter8.Shadows Debug、Release、RunTest x64 构建通过，5 个测试全部通过，示例程序报告检测到阴影。
+- Chapter9.Planes Debug、Release、RunTest x64 构建通过，5 个测试全部通过。
+- 用缩小至 64×36 的 Chapter9 YAML 场景实际渲染，生成有效 PPM。
+### 26 · 2026-12-25 · 视口帧率显示
+
+> 给视口加入帧率显示
+
+**确认方案**　两个视口左上角都显示编辑器 FPS，使用 ImGui 的 `Framerate` 估算值。两个视口显示相同值，不单独统计各渲染器耗时。
+
+**实施步骤**
+
+1. 添加可复用的 FPS 文字覆盖层。
+2. 在 Viewport 和 Ray Trace 图像上绘制覆盖层。
+3. 构建 Debug/Release 并检查界面。
+
+**实际改动**
+
+- 新增 FPS 绘制辅助函数，读取 `ImGui::GetIO().Framerate`，以半透明底框显示一位小数。
+- 在 Viewport 和 Ray Trace 图像绘制后分别叠加同一 FPS 值。
+
+**验证结果**
+
+- SceneEditor Debug、Release x64 构建通过。
+- Release 运行截图确认两个视口都显示相同 FPS 覆盖层，窗口可正常关闭。
+- `git diff --check` 通过。
+### 27 · 2026-12-26 · 高 DPI 显示
+
+> 在4K显示器上界面文字变得非常小
+
+**分析**　编辑器加载固定 16px 字体，未启用 ImGui DPI 字体缩放。GLFW/ImGui 后端已经提供当前窗口的显示器缩放值。
+
+**实施方案**　启用 ImGui 按显示器 DPI 缩放字体。以当前窗口内容缩放系数重设基础 Style 并缩放间距、内边距和控件尺寸，窗口跨屏移动时更新。保留基础样式副本，避免反复累计缩放。
+
+**实施步骤**
+
+1. 保存基础 Style 并查询 GLFW 窗口内容缩放。
+2. 启用 ImGui DPI 字体缩放，在主循环更新 Style 比例。
+3. 构建 Debug/Release 并检查运行状态。
+**实际改动**
+
+- 启用 ImGui 按显示器 DPI 缩放字体。
+- 保存未缩放的基础 Style。`UpdateDpiScale` 查询当前 GLFW 窗口缩放，仅在缩放变化时恢复基础样式并重设尺寸比例。
+
+**验证结果**
+
+- SceneEditor Debug、Release x64 构建通过。
+- Release 在 144 DPI（1.5×）显示器缩放下启动正常，运行截图确认字体和控件同步放大。
+- `git diff --check` 通过。
+
+**验证范围**　测试显示器为 2560×1440，未直接连接 4K 面板。DPI 缩放路径已在 1.5× 下验证。
+
+### 28 · 2026-12-28 · SceneEditor Pattern
+
+> 现在SceneEditor也需要加入Pattern，通过合理的UI界面布局进行支持
+
+**分析**　Pattern 参数需能在对象材质中编辑，并同步 YAML、撤销和两个视口。
+
+**方案**　在 Inspector 的 Material 区下加入可折叠 Pattern 面板，按需显示类型、A/B 颜色和独立变换。
+
+**实际改动**　加入启用开关、条纹/渐变/环形/棋盘格选择、双颜色编辑和图案 TRS。两种渲染器及 YAML 读写使用同一组参数，编辑接入撤销历史。
+
+**验证结果**　Debug、Release x64 构建通过。运行时检查四种图案、双视口显示、带非单位变换的 YAML 载入和保存，以及 Pattern 开关撤销。
+
+**遗留问题**　没有自动化 Pattern 测试，当前验证为交互检查。
+
+### 29 · 2026-12-28 · Check Pattern 光追
+
+> 解决Check光追渲染异常
+
+**分析**　Compute 重建的平面命中点在局部 y=0 附近有浮点误差，3D checker 因符号变化产生噪点。
+
+**方案**　先转到物体局部坐标，将平面局部 y 归零，再应用 Pattern 变换。
+
+**实际改动**　在 Compute 图案采样中固定平面局部 y，避免命中重建误差改变 checker 奇偶性。
+
+**验证结果**　Debug、Release x64 构建通过。运行时棋盘格恢复为稳定四区，实时视口与光追结果一致。
+
+**遗留问题**　没有自动化回归测试，已做交互验证。
+### 27 · 2026-12-28 · 视口背景与 Pattern 变换隔离
+
+> 1.给视口加个Corn Flower的背景色。
+> 2.Pattern的Transform不要共用
+
+**确认方案**　两个视口的空背景使用 CornflowerBlue `#6495ED`。Material 接收或复制 Pattern 时各自克隆 Pattern 实例，避免不同材质共享 Pattern transform。保留现有 SceneEditor 与 Chapter10 未提交改动。
+
+**实施步骤**
+
+1. 统一声明 CornflowerBlue 并用于栅格和计算着色器背景。
+2. 为 Pattern 增加克隆机制，使 Material 设置和复制时变换独立。
+3. 添加独立变换回归测试，构建相关项目并运行测试。
+**实际改动**
+
+- 在 SceneTypes 中集中定义标准 CornflowerBlue。栅格渲染器以该值清屏，并将参考网格改为与背景混合绘制；计算渲染器将同一 sRGB 值作为未命中像素颜色输出。
+- Pattern 增加私有虚克隆接口。各图案类型实现克隆。Material 设置 Pattern 和复制 Material 时均深拷贝图案，保持变换独立。
+- 增加回归测试，覆盖共享 Pattern 输入、Material 拷贝构造和赋值。
+
+**验证结果**
+
+- SceneEditor Debug、Release x64 构建通过。
+- Chapter5 至 Chapter10 相关 RunTest x64 构建通过。测试均通过，分别为 53、11、26、5、6、19 个用例。
+- Release 运行截图采样两个视口空白区域，颜色均为 RGB (100, 149, 237)，对应 `#6495ED`。
+- `git diff --check` 通过。
+### 28 · 2026-12-28 · Gradient 变换映射
+
+> Gradient单元矩阵变换下效果不对，应该映射到0\~1范围
+
+**确认方案**　在 Pattern 空间将 x 限制到 [0,1]，区间外保持对应端色，并同步 CPU、栅格和 Compute 实现。
+
+**实施步骤**
+
+1. 将 Chapter10 CPU Gradient 从周期渐变改为端色钳制。
+2. 同步 SceneEditor 栅格和 Compute Shader 的采样逻辑。
+3. 添加越界和变换回归测试，构建并运行测试。
+
+**实际改动**
+
+- Chapter10 `GradientPattern`、栅格 GLSL 和 Compute GLSL 均使用 `clamp(x, 0, 1)` 后插值。
+- 增加负值、区间端点、超出上界以及缩放变换下的 CPU 回归检查。
+
+**验证结果**
+
+- SceneEditor Debug、Release x64 构建通过。
+- Chapter5 至 Chapter10 RunTest x64 构建和测试通过。Chapter10 共 20 个用例、51 条断言。
+- Release 启动成功，Compute Shader 运行时编译通过并进入渲染循环。
+- `git diff --check` 通过。
+
+**验证范围**　未单独做 GPU 渐变图像的像素级比对。
+
+### 30 · 2026-12-28 · 恢复周期渐变
+
+> 刚才的决策有点问题，渐变能够通过缩放x坐标体现出变换，不能统一映射到[0, 1]区间
+
+**分析**　上一条的端色钳制仍支持缩放，但会停止重复渐变。经询问，用户确认“恢复周期渐变（建议）”。本条替代上一条的渐变方案，保留历史。
+
+**实施方案**　先应用物体与 Pattern 的逆变换，再以 `x - floor(x)` 插值。缩放改变周期，负坐标按相同规则重复。
+
+**实际改动**
+
+- CPU 恢复 `x - floor(x)`，栅格与 Compute 恢复 `fract(x)`。
+- 回归测试覆盖负坐标、整数边界、重复区间，以及 X 放大和缩小。
+
+**验证结果**
+
+- SceneEditor Debug、Release x64 构建通过。
+- Chapter10 RunTest x64 通过，20 个用例、54 条断言。
+- Release 启动成功，Compute Shader 运行时编译通过。
+- `git diff --check` 通过。
+
+**遗留问题**　未做 GPU 输出的像素级比对。
+
+### 31 · 2026-12-28 · 按物体 X 缩放设置渐变周期
+
+> 还是有点问题，例如默认变换下(scaleX = 1)，默认平面的变换从左边过渡到右边，如果scaleX = 2，则渐变从左边到中线，然后从中线开始重复
+
+**分析**　用户确认 `scaleX` 指物体 Transform。有限平面网格的本地 x 范围是 [-0.5, 0.5]，而逆模型变换会消去物体缩放。直接对 x 取小数部分会在平面中线处回绕。
+
+**实施方案**　以几何本地 x 为基准，按形状半宽偏移，再乘物体 `Scale.X` 作为重复次数后取小数部分。平面默认一次横跨全宽，Scale.X 为 2 时在中线重启。球体使用本地半径 1 的同类映射。两个 SceneEditor 视口保持相同计算。
+
+**实际改动**
+
+- 栅格着色器和 Compute Shader 使用 `fract((x + halfExtent) * abs(objectScaleX))`。
+- 按形状传入半宽和平面/球体物体 X 缩放。其他图案不变。
+
+**验证结果**
+
+- SceneEditor Debug、Release x64 构建通过。
+- 临时运行场景验证 Scale.X 为 1 时全宽渐变，Scale.X 为 2 时在中线回绕。栅格与 Compute 视口一致。
+- Release 启动成功，栅格与 Compute Shader 均通过运行时编译。
+- `git diff --check` 通过。
+
+**遗留问题**　尚无独立 SceneEditor 渐变像素测试。
+
+### 32 · 2026-12-28 · 核对渐变截图运行版本
+
+> scaleX = 1和scaleX = 2的情况，看起来不对
+
+**分析**　截图对应的运行进程路径为仓库根目录 `x64/Release/SceneEditor.exe`，时间与截图一致。当前项目配置的输出路径是 `SceneEditor/x64/Release/SceneEditor.exe`，两份可执行文件不同。
+
+**实施方案**　保留仍在运行且标题带未保存标记的旧进程，强制重建 SceneEditor Debug、Release，再用项目输出路径验证。
+
+**实际改动**　无新增代码。移除临时验证代码并从恢复后的源文件重建 Release。
+
+**验证结果**
+
+- 临时场景在当前项目 Release 下验证 Scale.X 为 1、2 的渐变周期，两个视口均符合设定。
+- 新 Release 干净启动成功。旧根目录进程仍在运行，未关闭或覆盖。
+- `git diff --check` 通过。
+
+**遗留问题**　用户截图所示旧进程仍需保留其未保存场景状态；要查看修复效果，请使用项目输出目录中新构建的程序。
+
+### 33 · 2026-12-28 · 更正 SceneEditor Release 输出路径
+
+> 没有 SceneEditor/x64/Release/SceneEditor.exe，输出是到 x64/Release/SceneEditor.exe，运行问题仍然存在
+
+**更正**　上一条误读了直接构建项目时的输出路径。用户通过解决方案构建，实际目标是仓库根目录 `x64/Release/SceneEditor.exe`。先前报告的项目子目录路径不适用于用户的启动方式。
+
+**实际改动**　将 Release 明确构建到仓库根目录 `x64/Release`，渲染代码按平面几何本地半宽和物体 `Scale.X` 计算渐变周期。
+
+**验证结果**
+
+- 根目录目标的 Release 构建成功，时间戳更新。
+- 直接启动根目录目标成功，运行时 Shader 初始化通过。
+- 先前针对同一源码的临时场景像素检查覆盖 Scale.X 为 1、2，两个视口都正确显示横跨和中线回绕。
+- 构建前未检测到旧进程。新目标启动路径已核实为根目录 `x64/Release`。
+
+**遗留问题**　没有用用户原截图中的场景文件重新打开后做交互验证。
+
+### 34 · 2026-12-28 · 根目录 Release 渐变复测
+
+> scaleX = 2的效果
+
+**分析**　新截图仍显示单次渐变。需要验证根目录最终可执行文件实际运行的 Shader 输出，避免只依据编译和公式判断。
+
+**实际改动**　临时在启动场景中创建 Scale.X 为 2 的平面并设置纯色端点，直接运行根目录 Release 截取两个视口。验证后还原 `EditorApp.cpp` 并重建根目录 Release。
+
+**验证结果**　根目录 `x64/Release/SceneEditor.exe` 的临时测试图中，两视口均在平面中线回绕并显示两段渐变。恢复后的 Release 重新构建成功。`git diff --check` 通过。
+
+**遗留问题**　用户截图未显示进程路径。若它来自重新编译前已启动的进程，需关闭并重启才能载入新 Shader；本次根目录 Release 的新进程已验证正确。
+
+### 35 · 2026-12-28 · 按 Pattern X 缩放重复 Gradient
+
+> scaleX = 2的时候问题仍未解决，渐变没有周期性重复
+
+**分析**　新截图中物体 Scale.X 为 1，Pattern Transform Scale.X 为 2。此前只把物体 X 缩放作为重复倍率，没有把 Pattern transform 纳入 Gradient 的重复坐标，截图中的设置因此未生效。
+
+**实施方案**　Gradient 采样从物体局部坐标出发，加上形状半宽偏移，再应用 Pattern 正向变换并乘物体 X 缩放，最后取小数部分。这样 Pattern 或物体 X 缩放为 2 均产生两个周期。其他 Pattern 保留现有逆变换行为。
+
+**实际改动**　栅格和 Compute Gradient 分支使用相同的正向 Pattern 变换映射。增加 GPU 对齐数据中的矩阵字段。
+
+**验证结果**
+
+- SceneEditor Debug 构建通过。
+- 临时场景设物体 Scale.X 为 1、Pattern Scale.X 为 2。临时 Release 截图确认两个视口均在平面中线开始第二个周期。
+- 根目录 Release 输出先因运行中的程序锁定而构建失败。窗口关闭后已完整重建成功，并从根目录输出启动，运行时 Shader 初始化通过。
+- 临时场景代码已还原。
+
+**遗留问题**　未在用户原场景文件中做交互复测。

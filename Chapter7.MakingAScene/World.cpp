@@ -38,8 +38,8 @@ Color World::shadeHit(const HitComputations& computations, int remaining) const
     }
 
     const Color surface = lighting(computations.object().material(), *light_,
-                                   computations.overPoint(), computations.eye(),
-                                   computations.normal(), false);
+                                   computations.point(), computations.eye(),
+                                   computations.normal(), false, &computations.object());
     const Color reflected = reflectedColor(computations, remaining);
     const Color refracted = refractedColor(computations, remaining);
     const Material& material = computations.object().material();

@@ -75,6 +75,17 @@ namespace scene_editor
         return true;
     }
 
+    bool& SurfacePattern::Enabled() { return enabled_; }
+    bool SurfacePattern::Enabled() const { return enabled_; }
+    PatternType& SurfacePattern::Type() { return type_; }
+    PatternType SurfacePattern::Type() const { return type_; }
+    glm::vec3& SurfacePattern::A() { return a_; }
+    glm::vec3& SurfacePattern::B() { return b_; }
+    const glm::vec3& SurfacePattern::A() const { return a_; }
+    const glm::vec3& SurfacePattern::B() const { return b_; }
+    Transform& SurfacePattern::GetTransform() { return transform_; }
+    const Transform& SurfacePattern::GetTransform() const { return transform_; }
+
     glm::vec3& SurfaceMaterial::Color() { return color_; }
     const glm::vec3& SurfaceMaterial::Color() const { return color_; }
     float& SurfaceMaterial::Ambient() { return ambient_; }
@@ -91,6 +102,8 @@ namespace scene_editor
     float SurfaceMaterial::Reflective() const { return reflective_; }
     float SurfaceMaterial::Transparency() const { return transparency_; }
     float SurfaceMaterial::RefractiveIndex() const { return refractiveIndex_; }
+    SurfacePattern& SurfaceMaterial::Pattern() { return pattern_; }
+    const SurfacePattern& SurfaceMaterial::Pattern() const { return pattern_; }
 
     glm::vec3& PointLight::Position() { return position_; }
     glm::vec3& PointLight::Intensity() { return intensity_; }
@@ -259,6 +272,13 @@ namespace scene_editor
                 || currentMaterial.Reflective() != savedMaterial.Reflective()
                 || currentMaterial.Transparency() != savedMaterial.Transparency()
                 || currentMaterial.RefractiveIndex() != savedMaterial.RefractiveIndex()
+                || currentMaterial.Pattern().Enabled() != savedMaterial.Pattern().Enabled()
+                || currentMaterial.Pattern().Type() != savedMaterial.Pattern().Type()
+                || !Same(currentMaterial.Pattern().A(), savedMaterial.Pattern().A())
+                || !Same(currentMaterial.Pattern().B(), savedMaterial.Pattern().B())
+                || !Same(currentMaterial.Pattern().GetTransform().Position(), savedMaterial.Pattern().GetTransform().Position())
+                || !Same(currentMaterial.Pattern().GetTransform().Rotation(), savedMaterial.Pattern().GetTransform().Rotation())
+                || !Same(currentMaterial.Pattern().GetTransform().Scale(), savedMaterial.Pattern().GetTransform().Scale())
                 || current.radius_ != saved.radius_
                 || !Same(current.planeSize_, saved.planeSize_))
             {
@@ -310,5 +330,17 @@ namespace scene_editor
     const char* ObjectTypeName(ObjectType type)
     {
         return type == ObjectType::Sphere ? "Sphere" : "Plane";
+    }
+
+    const char* PatternTypeName(PatternType type)
+    {
+        switch (type)
+        {
+        case PatternType::Stripe: return "stripe";
+        case PatternType::Gradient: return "gradient";
+        case PatternType::Ring: return "ring";
+        case PatternType::Checkers: return "checkers";
+        }
+        return "stripe";
     }
 }

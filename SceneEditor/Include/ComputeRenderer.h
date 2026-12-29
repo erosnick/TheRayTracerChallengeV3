@@ -25,8 +25,13 @@ namespace scene_editor
         {
             glm::mat4 inverseModel;
             glm::mat4 normalModel;
+            glm::mat4 inversePattern;
+            glm::mat4 gradientTransform;
             glm::vec4 color;
             glm::vec4 material;
+            glm::vec4 patternA;
+            glm::vec4 patternB;
+            glm::vec4 gradient;
             glm::ivec4 type;
         };
 
@@ -45,6 +50,7 @@ namespace scene_editor
         GLint halfHeightLocation_ = -1;
         GLint lightLocation_ = -1;
         GLint intensityLocation_ = -1;
+        GLint backgroundLocation_ = -1;
         GLint objectCountLocation_ = -1;
         GLint workGroupSize_[3] = {1, 1, 1};
         int width_ = 0;
