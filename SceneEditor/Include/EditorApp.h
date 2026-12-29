@@ -44,7 +44,9 @@ namespace scene_editor
         void DrawRayTraceViewport();
         void DrawInspector();
         void DrawGizmo(const ImVec2& origin, const ImVec2& size);
+        void DrawLightMarker(const ImVec2& origin, const ImVec2& size);
         void HandleViewportInput(bool hovered, const ImVec2& origin, const ImVec2& size);
+        bool PickLight(const ImVec2& mouse, const ImVec2& origin, const ImVec2& size) const;
         void HandleShortcuts();
         void DrawUnsavedPopup();
         void DrawDeletePopup();

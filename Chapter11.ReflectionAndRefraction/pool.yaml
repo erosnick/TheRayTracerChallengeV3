@@ -1,0 +1,52 @@
+version: 1
+camera:
+  horizontal_size: 1280
+  vertical_size: 720
+  field_of_view: 0.959931076
+  from: [-4.21829748, 26.5470161, 75.5839996]
+  to: [-4.32079983, 24.0039539, 67.4278717]
+  up: [0, 1, 0]
+light:
+  position: [-6, 9, 6]
+  intensity: [1, 1, 1]
+objects:
+  - type: plane
+    color: [1, 1, 1]
+    ambient: 0.100000001
+    diffuse: 0.899999976
+    specular: 0.899999976
+    shininess: 200
+    reflective: 0
+    transparency: 0
+    refractiveIndex: 1
+    size: [100, 100]
+    transform:
+      - translate: [0, 0, 0]
+      - scale: [1, 1, 1]
+  - type: plane
+    color: [1, 1, 1]
+    ambient: 0.100000001
+    diffuse: 0.899999976
+    specular: 0.899999976
+    shininess: 200
+    reflective: 0
+    transparency: 0
+    refractiveIndex: 1
+    size: [100, 100]
+    transform:
+      - translate: [0, 5.88122703e-07, -30]
+      - rotate_x: 1.57079637
+      - scale: [0.999999881, 1, 1]
+  - type: plane
+    color: [1, 1, 1]
+    ambient: 1
+    diffuse: 1
+    specular: 0.899999976
+    shininess: 300
+    reflective: 0
+    transparency: 1
+    refractiveIndex: 1
+    size: [100, 100]
+    transform:
+      - translate: [0, 5.0723877, 0]
+      - scale: [1, 1, 1]

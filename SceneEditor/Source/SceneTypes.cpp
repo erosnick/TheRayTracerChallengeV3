@@ -205,6 +205,7 @@ namespace scene_editor
             : glm::vec3(0.45f, 0.55f, 0.65f);
         objects_.push_back(object);
         selectedId_ = object.id_;
+        lightSelected_ = false;
         return objects_.back();
     }
 
@@ -220,6 +221,9 @@ namespace scene_editor
         snapshot.objects_ = objects_;
         snapshot.selectedId_ = selectedId_;
         snapshot.nextId_ = nextId_;
+        snapshot.lightPosition_ = light_.Position();
+        snapshot.lightIntensity_ = light_.Intensity();
+        snapshot.lightSelected_ = lightSelected_;
         return snapshot;
     }
 
@@ -228,11 +232,16 @@ namespace scene_editor
         objects_ = snapshot.objects_;
         selectedId_ = snapshot.selectedId_;
         nextId_ = snapshot.nextId_;
+        light_.Position() = snapshot.lightPosition_;
+        light_.Intensity() = snapshot.lightIntensity_;
+        lightSelected_ = snapshot.lightSelected_;
     }
 
     bool Scene::Matches(const Snapshot& snapshot) const
     {
         return nextId_ == snapshot.nextId_
+            && light_.Position() == snapshot.lightPosition_
+            && light_.Intensity() == snapshot.lightIntensity_
             && std::ranges::equal(objects_, snapshot.objects_, {}, &SceneObject::Id, &SceneObject::Id)
             && SameObjects(snapshot.objects_);
     }
@@ -321,9 +330,22 @@ namespace scene_editor
     void Scene::Select(std::uint64_t id)
     {
         selectedId_ = Find(id) != nullptr ? id : 0;
+        lightSelected_ = false;
     }
 
-    void Scene::ClearSelection() { selectedId_ = 0; }
+    bool Scene::LightSelected() const { return lightSelected_; }
+
+    void Scene::SelectLight()
+    {
+        selectedId_ = 0;
+        lightSelected_ = true;
+    }
+
+    void Scene::ClearSelection()
+    {
+        selectedId_ = 0;
+        lightSelected_ = false;
+    }
 
     PointLight& Scene::Light() { return light_; }
     const PointLight& Scene::Light() const { return light_; }

@@ -7,6 +7,7 @@ namespace raytracer
 namespace
 {
 constexpr Color black(0, 0, 0);
+constexpr Color cornflowerBlue(100.0 / 255.0, 149.0 / 255.0, 237.0 / 255.0);
 }
 
 ShadowWorld::ShadowWorld(const World& world)
@@ -60,7 +61,7 @@ Color ShadowWorld::colorAt(const Ray& ray, int remaining) const
 
     if (!selected)
     {
-        return black;
+        return cornflowerBlue;
     }
 
     for (std::size_t index = 0; index < intersections.size(); ++index)
@@ -72,7 +73,7 @@ Color ShadowWorld::colorAt(const Ray& ray, int remaining) const
         }
     }
 
-    return black;
+    return cornflowerBlue;
 }
 
 Color ShadowWorld::reflectedColor(const HitComputations& computations, int remaining) const

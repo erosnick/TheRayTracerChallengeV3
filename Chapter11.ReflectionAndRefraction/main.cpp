@@ -96,7 +96,7 @@ void render(const Camera& camera, const ShadowWorld& world, bool multithreaded)
 
 	printProgress(totalRows, totalRows, start);
 	std::cout << '\n';
-	const std::filesystem::path outputPath = "sphere.ppm";
+	const std::filesystem::path outputPath = "pool.ppm";
 	canvas.writePpm(outputPath);
 	const double elapsed = std::chrono::duration<double>(
 		std::chrono::steady_clock::now() - start).count();
@@ -107,7 +107,7 @@ void render(const Camera& camera, const ShadowWorld& world, bool multithreaded)
 int main(int argc, char* argv[])
 {
 	bool multithreaded = true;
-	std::filesystem::path scenePath = "scene.yaml";
+	std::filesystem::path scenePath = "pool.yaml";
 
 	for (int i = 1; i < argc; ++i)
 	{

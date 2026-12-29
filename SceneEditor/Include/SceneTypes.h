@@ -191,6 +191,9 @@ namespace scene_editor
             std::vector<SceneObject> objects_;
             std::uint64_t selectedId_ = 0;
             std::uint64_t nextId_ = 1;
+            glm::vec3 lightPosition_{0.0f};
+            glm::vec3 lightIntensity_{1.0f};
+            bool lightSelected_ = false;
         };
 
         SceneObject& Add(ObjectType type);
@@ -207,6 +210,8 @@ namespace scene_editor
 
         std::uint64_t SelectedId() const;
         void Select(std::uint64_t id);
+        bool LightSelected() const;
+        void SelectLight();
         void ClearSelection();
         PointLight& Light();
         const PointLight& Light() const;
@@ -218,6 +223,7 @@ namespace scene_editor
         PointLight light_;
         std::uint64_t selectedId_ = 0;
         std::uint64_t nextId_ = 1;
+        bool lightSelected_ = false;
     };
 
     const char* ObjectTypeName(ObjectType type);

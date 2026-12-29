@@ -1221,3 +1221,38 @@ extId`。
 - 实时 OpenGL 视口未修改。
 
 **遗留问题**　未对透明球体场景做 GPU 与 CPU 的逐像素自动比较。当前 GLSL 介质栈按单个物体的折射率跟踪，复杂嵌套透明物体仍需后续扩展。
+
+### 42 · 2026-12-29 · 统一 CPU Ray Trace 背景色
+
+> CPU Ray Trace背景色和OpenGL版本统一
+
+**分析**　SceneEditor 栅格和 Compute 视口使用标准 CornflowerBlue `#6495ED`。CPU `ShadowWorld::colorAt()` 未命中时返回黑色，反射和折射射线未命中也因此得到黑色。
+
+**实施**　在 `Chapter8.Shadows/ShadowWorld.cpp` 集中定义相同的 CornflowerBlue。`colorAt()` 的未命中和兜底路径返回该颜色，命中物体及无光源的着色逻辑保持不变。
+
+**验证**
+
+- Chapter8.Shadows RunTest 通过，7 个断言、5 个场景。
+- Chapter11.ReflectionAndRefraction RunTest 通过，62 个断言、23 个场景。
+- Chapter11 Release 构建并运行成功，写出 `sphere.ppm`。
+- SceneEditor Release 构建通过，启动保持运行 3 秒后正常退出测试进程。
+- `git diff --check` 通过。
+
+**说明**　CPU PPM 仍使用 Canvas 现有的 2.2 gamma 编码，颜色数值保持线性空间。
+
+### 43 · 2026-12-29 · 将点光源作为可变换实体
+
+> 让灯光成为可以在场景中变换的实体。
+
+**确认方案**　保留单个 PointLight。灯光支持视口标记和选择，Gizmo 只支持平移。两个视口显示编辑器辅助标记，标记不参与光线追踪。灯光位置纳入历史记录、场景保存和加载流程。
+
+**实际改动**　Scene 增加灯光选择状态，并把灯光位置和强度加入快照。Scene 面板和 Inspector 支持选择、编辑位置与强度。两个视口绘制灯光标记，实时视口可点击标记选择灯光。选中灯光后 Gizmo 仅显示平移操作，移动结果直接更新栅格和 Compute 光源位置。
+
+**验证**
+
+- SceneEditor Release 构建通过，0 个警告、0 个错误。
+- SceneEditor 启动 3 秒未退出。
+- YAML 仍使用现有 `light.position` 和 `light.intensity` 字段，旧场景格式保持兼容。
+- `git diff --check` 通过。
+
+**范围说明**　Ray Trace 视口保持只读，灯光标记仅用于显示。灯光仍是单个点光源，未扩展为多光源系统。

@@ -4,7 +4,7 @@ camera:
   vertical_size: 720
   field_of_view: 0.959931076
   from: [2.69858789, 10.0366459, 27.5821323]
-  to: [2.69853115, 8.16121006, 19.2465954]
+  to: [2.61991, 8.18741226, 19.2411232]
   up: [0, 1, 0]
 light:
   position: [-6, 9, 6]
@@ -63,7 +63,7 @@ objects:
     transform:
       - translate: [0, 5.0741437e-07, -10]
       - rotate_x: 1.57079637
-      - scale: [0.999999881, 1, 1]
+      - scale: [0.999999821, 1, 1]
   - type: sphere
     color: [0, 0, 0]
     ambient: 0.100000001
@@ -75,7 +75,7 @@ objects:
     refractiveIndex: 1
     radius: 3
     transform:
-      - translate: [3.782166, 3, 0]
+      - translate: [3.782166, 3.23864007, 0]
       - scale: [3, 3, 3]
   - type: sphere
     color: [0, 0, 0]

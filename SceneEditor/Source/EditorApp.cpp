@@ -17,6 +17,7 @@
 #include <GLFW/glfw3native.h>
 #include <glad/gl.h>
 #include <glm/exponential.hpp>
+#include <glm/gtc/matrix_transform.hpp>
 #include <imgui_impl_glfw.h>
 #include <imgui_impl_opengl3.h>
 #include <imgui_internal.h>
@@ -52,6 +53,10 @@ namespace scene_editor
         constexpr float kFpsOverlayPadding = 5.0f;
         constexpr float kFpsOverlayRounding = 4.0f;
         constexpr ImU32 kFpsOverlayBackground = IM_COL32(0, 0, 0, 160);
+        constexpr float kLightMarkerRadius = 7.0f;
+        constexpr float kLightPickRadius = 12.0f;
+        constexpr ImU32 kLightMarkerColor = IM_COL32(255, 224, 96, 230);
+        constexpr ImU32 kLightSelectedColor = IM_COL32(255, 153, 32, 255);
 
         struct Palette
         {
@@ -467,8 +472,10 @@ namespace scene_editor
         ImGui::TextDisabled("Gizmo");
         ImGui::BeginDisabled(flying_ || ImGuizmo::IsUsingAny());
         ToolButton("Move", ImGuizmo::TRANSLATE, gizmoOperation_);
+        ImGui::BeginDisabled(scene_.LightSelected());
         ToolButton("Rotate", ImGuizmo::ROTATE, gizmoOperation_);
         ToolButton("Scale", kScaleTool, gizmoOperation_);
+        ImGui::EndDisabled();
         ImGui::SameLine(0, gap);
         const bool scaling = gizmoOperation_ == kScaleTool;
         ImGui::BeginDisabled(scaling);
@@ -525,11 +532,20 @@ namespace scene_editor
         }
 
         ImGui::SeparatorText("Point light");
+        if (ImGui::Selectable("Point Light", scene_.LightSelected()))
+        {
+            scene_.SelectLight();
+            gizmoOperation_ = ImGuizmo::TRANSLATE;
+        }
         ImGui::SetNextItemWidth(-1);
+        const auto lightBefore = scene_.Capture();
         ImGui::DragFloat3("##light", &scene_.Light().Position().x, kDragStep, 0, 0, "%.2f");
+        TrackItem(lightBefore);
         ImGui::SetItemTooltip("Position X / Y / Z");
         ImGui::SetNextItemWidth(-1);
+        const auto intensityBefore = scene_.Capture();
         ImGui::ColorEdit3("##intensity", &scene_.Light().Intensity().x, ImGuiColorEditFlags_Float);
+        TrackItem(intensityBefore);
 
         ImGui::SeparatorText("Objects");
         for (const auto& object : scene_.Objects())
@@ -570,6 +586,7 @@ namespace scene_editor
         // ImGui samples the texture later, after input has updated this frame.
         ImGui::Image(static_cast<ImTextureID>(renderer_.Texture()), size, {0, 1}, {1, 0});
         const bool hovered = ImGui::IsItemHovered();
+        DrawLightMarker(origin, size);
         DrawGizmo(origin, size);
         HandleViewportInput(hovered, origin, size);
         renderer_.Render(scene_, camera_);
@@ -603,6 +620,7 @@ namespace scene_editor
 
         computeRenderer_.Render(scene_, camera_);
         ImGui::Image(static_cast<ImTextureID>(computeRenderer_.Texture()), size, {0, 1}, {1, 0});
+        DrawLightMarker(origin, size);
         DrawFps(origin);
         ImGui::End();
     }
@@ -610,11 +628,27 @@ namespace scene_editor
     void EditorApp::DrawInspector()
     {
         ImGui::Begin(kInspector);
+        if (scene_.LightSelected())
+        {
+            ImGui::TextUnformatted("Point Light");
+            ImGui::SeparatorText("Transform");
+            const auto before = scene_.Capture();
+            ImGui::DragFloat3("Position", &scene_.Light().Position().x, kDragStep, 0, 0, "%.2f");
+            TrackItem(before);
+
+            ImGui::SeparatorText("Light");
+            const auto intensityBefore = scene_.Capture();
+            ImGui::ColorEdit3("Intensity", &scene_.Light().Intensity().x, ImGuiColorEditFlags_Float);
+            TrackItem(intensityBefore);
+            ImGui::End();
+            return;
+        }
+
         auto* object = scene_.Find(scene_.SelectedId());
         if (!object)
         {
             ImGui::TextDisabled("No selection");
-            ImGui::TextWrapped("Add a sphere or plane, or select an object in the viewport.");
+            ImGui::TextWrapped("Add a sphere or plane, or select an object or light.");
             ImGui::End();
             return;
         }
@@ -706,8 +740,84 @@ namespace scene_editor
         ImGui::End();
     }
 
+    void EditorApp::DrawLightMarker(const ImVec2& origin, const ImVec2& size)
+    {
+        const auto clip = camera_.Projection(size.x / size.y) * camera_.View()
+            * glm::vec4(scene_.Light().Position(), 1.0f);
+        if (clip.w <= 0.0f)
+        {
+            return;
+        }
+
+        const glm::vec3 ndc = glm::vec3(clip) / clip.w;
+        if (std::abs(ndc.x) > 1.0f || std::abs(ndc.y) > 1.0f || std::abs(ndc.z) > 1.0f)
+        {
+            return;
+        }
+
+        const ImVec2 center{
+            origin.x + (ndc.x * 0.5f + 0.5f) * size.x,
+            origin.y + (0.5f - ndc.y * 0.5f) * size.y
+        };
+        const ImU32 color = scene_.LightSelected() ? kLightSelectedColor : kLightMarkerColor;
+        auto* draw = ImGui::GetWindowDrawList();
+        draw->AddCircleFilled(center, kLightMarkerRadius, color);
+        draw->AddCircle(center, kLightMarkerRadius + 2.0f, IM_COL32(20, 20, 20, 220), 0, 2.0f);
+        draw->AddLine({center.x - 11.0f, center.y}, {center.x + 11.0f, center.y}, color, 1.5f);
+        draw->AddLine({center.x, center.y - 11.0f}, {center.x, center.y + 11.0f}, color, 1.5f);
+    }
+
+    bool EditorApp::PickLight(const ImVec2& mouse, const ImVec2& origin, const ImVec2& size) const
+    {
+        const auto clip = camera_.Projection(size.x / size.y) * camera_.View()
+            * glm::vec4(scene_.Light().Position(), 1.0f);
+        if (clip.w <= 0.0f)
+        {
+            return false;
+        }
+
+        const glm::vec3 ndc = glm::vec3(clip) / clip.w;
+        const ImVec2 center{
+            origin.x + (ndc.x * 0.5f + 0.5f) * size.x,
+            origin.y + (0.5f - ndc.y * 0.5f) * size.y
+        };
+        const float deltaX = mouse.x - center.x;
+        const float deltaY = mouse.y - center.y;
+        return deltaX * deltaX + deltaY * deltaY <= kLightPickRadius * kLightPickRadius;
+    }
+
     void EditorApp::DrawGizmo(const ImVec2& origin, const ImVec2& size)
     {
+        if (scene_.LightSelected())
+        {
+            if (flying_)
+            {
+                return;
+            }
+
+            auto model = glm::translate(glm::mat4(1.0f), scene_.Light().Position());
+            const auto view = camera_.View();
+            const auto projection = camera_.Projection(size.x / size.y);
+            if (!ImGuizmo::IsUsingAny() && (projection * view * model[3]).z <= 0.001f)
+            {
+                return;
+            }
+
+            ImGuizmo::SetDrawlist();
+            ImGuizmo::SetRect(origin.x, origin.y, size.x, size.y);
+            if (!gizmoEditing_ && ImGui::IsMouseDown(ImGuiMouseButton_Left))
+            {
+                BeginEdit();
+                gizmoEditing_ = true;
+            }
+            if (ImGuizmo::Manipulate(&view[0][0], &projection[0][0], ImGuizmo::TRANSLATE,
+                                     ImGuizmo::WORLD, &model[0][0]))
+            {
+                scene_.Light().Position() = glm::vec3(model[3]);
+            }
+            return;
+        }
+
         auto* object = scene_.Find(scene_.SelectedId());
         if (!object || flying_)
         {
@@ -799,16 +909,25 @@ namespace scene_editor
         }
         if (!flying_ && ImGui::IsMouseClicked(ImGuiMouseButton_Left))
         {
-            std::uint64_t id = 0;
-            renderer_.Pick(scene_, camera_, {io.MousePos.x, io.MousePos.y}, {origin.x, origin.y}, {size.x, size.y}, id);
-            scene_.Select(id);
+            const ImVec2 mouse{io.MousePos.x, io.MousePos.y};
+            if (PickLight(mouse, origin, size))
+            {
+                scene_.SelectLight();
+                gizmoOperation_ = ImGuizmo::TRANSLATE;
+            }
+            else
+            {
+                std::uint64_t id = 0;
+                renderer_.Pick(scene_, camera_, {mouse.x, mouse.y}, {origin.x, origin.y}, {size.x, size.y}, id);
+                scene_.Select(id);
+            }
         }
 
         if (io.WantTextInput || ImGui::IsAnyItemActive() || io.KeyCtrl || io.KeyAlt)
         {
             return;
         }
-        const float forward = scene_.SelectedId() != 0 && !flying_
+        const float forward = (scene_.SelectedId() != 0 || scene_.LightSelected()) && !flying_
             ? 0.0f : Axis(ImGuiKey_W, ImGuiKey_S);
         const auto right = Axis(ImGuiKey_D, ImGuiKey_A);
         const auto up = Axis(ImGuiKey_E, ImGuiKey_Q);
@@ -949,7 +1068,11 @@ namespace scene_editor
             return;
         }
 
-        if (scene_.SelectedId() == 0 || flying_)
+        if ((scene_.SelectedId() == 0 && !scene_.LightSelected()) || flying_)
+        {
+            return;
+        }
+        if (scene_.LightSelected())
         {
             return;
         }
