@@ -62,6 +62,7 @@ const int kRing = 3;
 const int kCheckers = 4;
 const float kRayEpsilon = 0.0001;
 const float kGamma = 2.2;
+const int kMaxShadowLayers = 16;
 const int kPermutation[256] = int[256](151,160,137,91,90,15,131,13,201,95,96,53,194,233,7,225,
     140,36,103,30,69,142,8,99,37,240,21,10,23,190,6,148,247,120,234,75,0,26,197,62,
     94,252,219,203,117,35,11,32,57,177,33,88,237,149,56,87,174,20,125,136,171,168,
@@ -208,6 +209,32 @@ bool findHit(vec3 origin, vec3 direction, float maxDistance, out Hit closest)
     return found;
 }
 
+float lightVisibility(vec3 point, vec3 normal, vec3 direction, float maxDistance)
+{
+    float visibility = 1.0;
+    vec3 origin = point + normal * kRayEpsilon;
+    float remaining = maxDistance;
+    for (int layer = 0; layer < kMaxShadowLayers && remaining > kRayEpsilon; ++layer)
+    {
+        Hit blocker;
+        if (!findHit(origin, direction, remaining, blocker))
+        {
+            break;
+        }
+
+        visibility *= clamp(objects[blocker.objectIndex].optical.y, 0.0, 1.0);
+        if (visibility <= 0.0)
+        {
+            return 0.0;
+        }
+
+        const float advance = blocker.distance + kRayEpsilon;
+        origin += direction * advance;
+        remaining -= advance;
+    }
+    return visibility;
+}
+
 vec3 shade(Hit hit, vec3 rayDirection)
 {
     ObjectData object = objects[hit.objectIndex];
@@ -222,17 +249,13 @@ vec3 shade(Hit hit, vec3 rayDirection)
         float diffuseFactor = dot(hit.normal, lightDirection);
         if (diffuseFactor > 0.0)
         {
-            Hit blocker;
-            if (!findHit(hit.position + hit.normal * kRayEpsilon,
-                lightDirection, lightDistance, blocker))
-            {
-                color += effectiveColor * object.material.y * diffuseFactor;
-                vec3 eye = -rayDirection;
-                vec3 reflectedLight = reflect(-lightDirection, hit.normal);
-                float specularFactor = pow(max(dot(reflectedLight, eye), 0.0),
-                    max(object.material.w, 0.001));
-                color += uLightIntensity * object.material.z * specularFactor;
-            }
+            float visibility = lightVisibility(hit.position, hit.normal, lightDirection, lightDistance);
+            color += effectiveColor * object.material.y * diffuseFactor * visibility;
+            vec3 eye = -rayDirection;
+            vec3 reflectedLight = reflect(-lightDirection, hit.normal);
+            float specularFactor = pow(max(dot(reflectedLight, eye), 0.0),
+                max(object.material.w, 0.001));
+            color += uLightIntensity * object.material.z * specularFactor * visibility;
         }
     }
 

@@ -61,3 +61,26 @@ SCENARIO("shade_hit() is given an intersection in shadow")
     const Intersections intersections{{4, *world.objects()[1]}};
     closeColor(world.shadeHit(makeComps(intersections, 0, ray)), Color(0.1, 0.1, 0.1));
 }
+
+SCENARIO("A transparent blocker does not remove direct light")
+{
+    const Ray ray(point(0, 0, 5), vector(0, 0, -1));
+
+    ShadowWorld clear;
+    clear.setLight(pointLight(point(0, 0, -10), Color(1, 1, 1)));
+    clear.addObject(Sphere{});
+    const auto clearIntersections = clear.intersect(ray);
+    const auto expected = clear.shadeHit(makeComps(clearIntersections, 0, ray));
+
+    ShadowWorld transparent;
+    transparent.setLight(pointLight(point(0, 0, -10), Color(1, 1, 1)));
+    transparent.addObject(Sphere{});
+    Sphere blocker;
+    blocker.setTransform(translation(0, 0, -4));
+    Material blockerMaterial;
+    blockerMaterial.setTransparency(1.0);
+    blocker.setMaterial(blockerMaterial);
+    transparent.addObject(std::move(blocker));
+    const auto transparentIntersections = transparent.intersect(ray);
+    closeColor(transparent.shadeHit(makeComps(transparentIntersections, 0, ray)), expected);
+}

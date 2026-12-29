@@ -1,5 +1,6 @@
 #include "ShadowWorld.h"
 
+#include <algorithm>
 #include <cmath>
 
 namespace raytracer
@@ -15,19 +16,47 @@ ShadowWorld::ShadowWorld(const World& world)
 {
 }
 
-bool ShadowWorld::isShadowed(const Tuple& point) const
+double ShadowWorld::lightVisibility(const Tuple& point) const
 {
     if (!light())
     {
-        return false;
+        return 1.0;
     }
 
     const Tuple toLight = light()->position() - point;
     const double distance = magnitude(toLight);
-    const Ray ray(point, toLight / distance);
-    const auto shadowHit = hit(intersect(ray));
+    if (distance <= 0.0)
+    {
+        return 1.0;
+    }
 
-    return shadowHit && shadowHit->t() < distance;
+    const Ray ray(point, toLight / distance);
+    double visibility = 1.0;
+    const auto intersections = intersect(ray);
+    for (const auto& intersection : intersections)
+    {
+        if (intersection.t() <= 0.0)
+        {
+            continue;
+        }
+        if (intersection.t() >= distance)
+        {
+            break;
+        }
+
+        visibility *= std::clamp(intersection.object().material().transparency(), 0.0, 1.0);
+        if (visibility <= 0.0)
+        {
+            return 0.0;
+        }
+    }
+
+    return visibility;
+}
+
+bool ShadowWorld::isShadowed(const Tuple& point) const
+{
+    return lightVisibility(point) < 1.0;
 }
 
 Color ShadowWorld::shadeHit(const HitComputations& computations, int remaining) const
@@ -37,10 +66,11 @@ Color ShadowWorld::shadeHit(const HitComputations& computations, int remaining) 
         return black;
     }
 
-    const Color surface = lighting(computations.object().material(), *light(),
-                                   computations.point(), computations.eye(),
-                                   computations.normal(), isShadowed(computations.overPoint()),
-                                   &computations.object());
+    const Color surface = lightingWithVisibility(computations.object().material(), *light(),
+                                                computations.point(), computations.eye(),
+                                                computations.normal(),
+                                                lightVisibility(computations.overPoint()),
+                                                &computations.object());
     const Color reflected = reflectedColor(computations, remaining);
     const Color refracted = refractedColor(computations, remaining);
     const Material& material = computations.object().material();

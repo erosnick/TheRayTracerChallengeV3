@@ -15,5 +15,8 @@ public:
     Color colorAt(const Ray& ray, int remaining = 5) const;
     Color reflectedColor(const HitComputations& computations, int remaining = 5) const;
     Color refractedColor(const HitComputations& computations, int remaining = 5) const;
+
+private:
+    double lightVisibility(const Tuple& point) const;
 };
 }

@@ -1256,3 +1256,22 @@ extId`。
 - `git diff --check` 通过。
 
 **范围说明**　Ray Trace 视口保持只读，灯光标记仅用于显示。灯光仍是单个点光源，未扩展为多光源系统。
+
+### 44 · 2026-12-29 · 透明平面阴影可见度
+
+> 模拟水平的透明平面产生了投影，平衡透明度和阴影效果。
+
+**原因**　CPU `ShadowWorld::isShadowed()` 和 GLSL `shade()` 只判断光线是否命中物体。透明材质虽然生成折射射线，仍会被阴影光线当作不透明遮挡物。
+
+**实施**　CPU 增加光源可见度计算，沿光线累乘所有遮挡物的 `transparency`，并将可见度用于直射光的漫反射和高光。保留布尔阴影接口兼容现有测试。GLSL 增加最多 16 层的透明阴影遍历，透明平面不再产生全黑投影，半透明物体按透射率衰减直射光。
+
+**验证**
+
+- Chapter8.Shadows RunTest 通过，10 个断言、6 个场景。
+- 新增透明遮挡回归测试，完全透明遮挡物不会移除直射光。
+- Chapter6.LightAndShading RunTest 通过，22 个断言、11 个场景。
+- Chapter11.ReflectionAndRefraction RunTest 通过，62 个断言、23 个场景。
+- SceneEditor Release 构建通过，GLSL 启动检查保持运行 3 秒。
+- `git diff --check` 通过。
+
+**范围说明**　当前透明阴影使用无色透射率乘积，未加入 Fresnel 阴影分配和 Beer-Lambert 吸收。

@@ -29,4 +29,9 @@ constexpr PointLight pointLight(const Tuple& position, const Color& intensity)
 Color lighting(const Material& material, const PointLight& light, const Tuple& position,
                const Tuple& eyeVector, const Tuple& normalVector, bool inShadow = false,
                const Shape* object = nullptr);
+
+Color lightingWithVisibility(const Material& material, const PointLight& light,
+                             const Tuple& position, const Tuple& eyeVector,
+                             const Tuple& normalVector, double visibility,
+                             const Shape* object = nullptr);
 }
