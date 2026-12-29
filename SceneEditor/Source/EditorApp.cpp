@@ -520,6 +520,11 @@ namespace scene_editor
         {
             AddObject(ObjectType::Plane);
         }
+        ImGui::SameLine();
+        if (ImGui::Button("+ glTF"))
+        {
+            GltfFile();
+        }
 
         ImGui::SameLine();
         DrawPalette();
@@ -832,9 +837,13 @@ namespace scene_editor
         {
             ImGui::DragFloat("Radius", &object->Radius(), kFineStep, kMinScale, kMaxSize, "%.3f", kClamp);
         }
-        else
+        else if (object->Type() == ObjectType::Plane)
         {
             ImGui::DragFloat2("Size X / Z", &object->PlaneSize().x, kDragStep, kMinScale, kMaxSize, "%.2f", kClamp);
+        }
+        else
+        {
+            ImGui::TextDisabled("Model: %s", object->ModelPath().c_str());
         }
 
         ImGui::SeparatorText("Material");
@@ -1114,6 +1123,40 @@ namespace scene_editor
             object.Color() = NextColor();
         }
         status_ = std::string("Added ") + ObjectTypeName(type);
+    }
+
+    bool EditorApp::GltfFile()
+    {
+        wchar_t buffer[1024]{};
+        OPENFILENAMEW dialog{};
+        dialog.lStructSize = sizeof(dialog);
+        dialog.hwndOwner = glfwGetWin32Window(window_);
+        dialog.lpstrFile = buffer;
+        dialog.nMaxFile = static_cast<DWORD>(std::size(buffer));
+        dialog.lpstrFilter = L"glTF files\0*.gltf;*.glb\0All files\0*.*\0";
+        dialog.lpstrDefExt = L"gltf";
+        dialog.Flags = OFN_EXPLORER | OFN_FILEMUSTEXIST | OFN_NOCHANGEDIR;
+        if (!GetOpenFileNameW(&dialog))
+        {
+            return false;
+        }
+
+        const std::filesystem::path path(buffer);
+        try
+        {
+            const auto parts = model::Load(path);
+            for (std::size_t i = 0; i < parts.size(); ++i)
+            {
+                scene_.Add(ObjectType::Mesh).SetPart(path.string(), i, parts);
+            }
+            status_ = "Added glTF " + path.filename().string();
+            return true;
+        }
+        catch (const std::exception& exception)
+        {
+            status_ = exception.what();
+            return false;
+        }
     }
 
     glm::vec3 EditorApp::NextColor()

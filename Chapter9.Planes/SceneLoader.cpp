@@ -3,6 +3,9 @@
 #include "../Chapter4.Transformations/Transformations.h"
 #include "../Chapter10.Patterns/Patterns.h"
 
+#include "../ModelImport/Model.h"
+#include <optional>
+
 #include <cmath>
 #include <fstream>
 #include <memory>
@@ -30,14 +33,16 @@ struct PatternData
 struct ObjectData
 {
     std::string type = "sphere";
-    Color color = Color(1, 1, 1);
-    double ambient = 0.1;
-    double diffuse = 0.9;
-    double specular = 0.9;
-    double shininess = 200.0;
+    std::string model;
+    std::optional<std::size_t> part;
+    std::optional<Color> color;
+    std::optional<double> ambient;
+    std::optional<double> diffuse;
+    std::optional<double> specular;
+    std::optional<double> shininess;
     double reflective = 0.0;
-    double transparency = 0.0;
-    double refractiveIndex = 1.0;
+    std::optional<double> transparency;
+    std::optional<double> refractiveIndex;
     double planeWidth = 0.0;
     double planeDepth = 0.0;
     bool hasSize = false;
@@ -156,7 +161,15 @@ Matrix<4> transformStep(const std::string& key, const std::string& value)
 
 void applyObject(ObjectData& object, const std::string& key, const std::string& value)
 {
-    if (key == "color")
+    if (key == "model")
+    {
+        object.model = value;
+    }
+    else if (key == "part")
+    {
+        object.part = std::stoull(value);
+    }
+    else if (key == "color")
     {
         object.color = color(value);
     }
@@ -242,6 +255,7 @@ void applyPattern(PatternData& pattern, const std::string& key, const std::strin
         throw std::runtime_error("Unknown pattern property: " + key);
     }
 }
+
 
 std::shared_ptr<const Pattern> makePattern(const PatternData& data)
 {
@@ -481,14 +495,14 @@ LoadedScene loadScene(const std::filesystem::path& path)
     for (const ObjectData& data : objects)
     {
         Material material;
-        material.setColor(data.color);
-        material.setAmbient(data.ambient);
-        material.setDiffuse(data.diffuse);
-        material.setSpecular(data.specular);
-        material.setShininess(data.shininess);
+        material.setColor(data.color.value_or(Color(1, 1, 1)));
+        material.setAmbient(data.ambient.value_or(0.1));
+        material.setDiffuse(data.diffuse.value_or(0.9));
+        material.setSpecular(data.specular.value_or(0.9));
+        material.setShininess(data.shininess.value_or(200.0));
         material.setReflective(data.reflective);
-        material.setTransparency(data.transparency);
-        material.setRefractiveIndex(data.refractiveIndex);
+        material.setTransparency(data.transparency.value_or(0.0));
+        material.setRefractiveIndex(data.refractiveIndex.value_or(1.0));
         if (data.hasPattern)
         {
             material.setPattern(makePattern(data.pattern));
@@ -515,6 +529,47 @@ LoadedScene loadScene(const std::filesystem::path& path)
             sphere.setMaterial(material);
             sphere.setTransform(data.transform);
             scene.world.addObject(std::move(sphere));
+            continue;
+        }
+
+        if (data.type == "gltf")
+        {
+            const auto parts = model::Load(path.parent_path() / data.model);
+            if (data.part && *data.part >= parts.size())
+            {
+                throw std::runtime_error("Invalid model part");
+            }
+
+            // YAML 只覆盖显式给出的材质参数。
+            for (std::size_t i = 0; i < parts.size(); ++i)
+            {
+                if (data.part && i != *data.part)
+                {
+                    continue;
+                }
+                const auto& part = *parts[i];
+                auto surface = material;
+                surface.setColor(data.color.value_or(Color(part.color.x, part.color.y, part.color.z)));
+                surface.setAmbient(data.ambient.value_or(part.ambient));
+                surface.setDiffuse(data.diffuse.value_or(part.diffuse));
+                surface.setSpecular(data.specular.value_or(part.specular));
+                surface.setShininess(data.shininess.value_or(part.shininess));
+                surface.setTransparency(data.transparency.value_or(part.transparency));
+                surface.setRefractiveIndex(data.refractiveIndex.value_or(part.ior));
+
+                const auto vertex = [&](std::size_t offset)
+                {
+                    const auto& v = part.positions[part.indices[offset]];
+                    return point(v.x, v.y, v.z);
+                };
+                for (std::size_t j = 0; j + 2 < part.indices.size(); j += 3)
+                {
+                    Triangle triangle(vertex(j), vertex(j + 1), vertex(j + 2));
+                    triangle.setMaterial(surface);
+                    triangle.setTransform(data.transform);
+                    scene.world.addObject(std::move(triangle));
+                }
+            }
             continue;
         }
 

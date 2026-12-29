@@ -74,3 +74,16 @@ objects:
     CHECK(objects[4]->material().colorAt(*objects[4], point(0.25, 0.25, 0.25)) == Color(0.125, 0.125, 0.125));
     CHECK(objects[3]->material().colorAt(*objects[3], point(1, 0, 0)) == Color(0, 0, 0));
 }
+
+SCENARIO("glTF loads indexed and unindexed primitives with independent materials")
+{
+    const auto folder = std::filesystem::path(__FILE__).parent_path().parent_path();
+    const auto scene = loadScene(folder / "SceneEditor/gltf_scene.yaml");
+    const auto& objects = scene.world.objects();
+    REQUIRE(objects.size() == 12);
+    CHECK(objects.front()->material().color() == Color(0.2, 0.55, 0.9));
+    CHECK(objects.back()->material().color() == Color(0.95, 0.4, 0.08));
+    const auto hits = scene.world.intersect(Ray(point(0.2, 3, 0), vector(0, -1, 0)));
+    REQUIRE(hits.size() == 2);
+    CHECK(hits.front().t() == 2);
+}

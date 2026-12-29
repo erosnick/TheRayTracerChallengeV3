@@ -53,6 +53,7 @@ namespace scene_editor
         void DrawDeletePopup();
         bool SelectBackend(RenderBackend backend, std::string& error);
         void AddObject(ObjectType type);
+        bool GltfFile();
         glm::vec3 NextColor();
         void BeginRename();
         void CommitRename();

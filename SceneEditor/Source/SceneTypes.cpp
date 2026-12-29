@@ -126,6 +126,26 @@ namespace scene_editor
     float SceneObject::Radius() const { return radius_; }
     glm::vec2& SceneObject::PlaneSize() { return planeSize_; }
     const glm::vec2& SceneObject::PlaneSize() const { return planeSize_; }
+    void SceneObject::SetPart(const std::string& path, std::size_t index, const model::Parts& parts)
+    {
+        geometry_ = parts.at(index);
+        modelPath_ = path;
+        partIndex_ = index;
+        material_.Color() = geometry_->color;
+        material_.Ambient() = geometry_->ambient;
+        material_.Diffuse() = geometry_->diffuse;
+        material_.Specular() = geometry_->specular;
+        material_.Shininess() = geometry_->shininess;
+        material_.Transparency() = geometry_->transparency;
+        material_.RefractiveIndex() = geometry_->ior;
+    }
+
+    const std::string& SceneObject::ModelPath() const { return modelPath_; }
+    std::size_t SceneObject::PartIndex() const { return partIndex_; }
+    const std::shared_ptr<const model::Part>& SceneObject::Geometry() const { return geometry_; }
+    const std::vector<glm::vec3>& SceneObject::MeshPositions() const { return geometry_->positions; }
+    const std::vector<glm::vec3>& SceneObject::MeshNormals() const { return geometry_->normals; }
+    const std::vector<std::uint32_t>& SceneObject::MeshIndices() const { return geometry_->indices; }
 
     glm::vec3& Camera::Position() { return position_; }
     glm::vec3& Camera::Target() { return target_; }
@@ -207,7 +227,9 @@ namespace scene_editor
         object.name_ = NextName(type);
         object.material_.Color() = type == ObjectType::Sphere
             ? glm::vec3(0.75f, 0.32f, 0.18f)
-            : glm::vec3(0.45f, 0.55f, 0.65f);
+            : type == ObjectType::Plane
+                ? glm::vec3(0.45f, 0.55f, 0.65f)
+                : glm::vec3(0.72f, 0.72f, 0.72f);
         objects_.push_back(object);
         selectedId_ = object.id_;
         lightSelected_ = false;
@@ -297,7 +319,10 @@ namespace scene_editor
                 || !Same(currentMaterial.Pattern().GetTransform().Rotation(), savedMaterial.Pattern().GetTransform().Rotation())
                 || !Same(currentMaterial.Pattern().GetTransform().Scale(), savedMaterial.Pattern().GetTransform().Scale())
                 || current.radius_ != saved.radius_
-                || !Same(current.planeSize_, saved.planeSize_))
+                || !Same(current.planeSize_, saved.planeSize_)
+                || current.modelPath_ != saved.modelPath_
+                || current.partIndex_ != saved.partIndex_
+                || current.geometry_ != saved.geometry_)
             {
                 return false;
             }
@@ -401,7 +426,15 @@ namespace scene_editor
 
     const char* ObjectTypeName(ObjectType type)
     {
-        return type == ObjectType::Sphere ? "Sphere" : "Plane";
+        if (type == ObjectType::Sphere)
+        {
+            return "Sphere";
+        }
+        if (type == ObjectType::Plane)
+        {
+            return "Plane";
+        }
+        return "glTF";
     }
 
     const char* PatternTypeName(PatternType type)

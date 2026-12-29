@@ -2,6 +2,7 @@
 
 #include "../../Chapter10.Patterns/Perlin.h"
 
+#include "../../ModelImport/Model.h"
 #include <array>
 #include <cstdint>
 #include <string>
@@ -24,7 +25,8 @@ namespace scene_editor
     enum class ObjectType
     {
         Sphere,
-        Plane
+        Plane,
+        Mesh
     };
 
     enum class PatternType
@@ -144,6 +146,13 @@ namespace scene_editor
         float Radius() const;
         glm::vec2& PlaneSize();
         const glm::vec2& PlaneSize() const;
+        void SetPart(const std::string& path, std::size_t index, const model::Parts& parts);
+        const std::string& ModelPath() const;
+        std::size_t PartIndex() const;
+        const std::shared_ptr<const model::Part>& Geometry() const;
+        const std::vector<glm::vec3>& MeshPositions() const;
+        const std::vector<glm::vec3>& MeshNormals() const;
+        const std::vector<std::uint32_t>& MeshIndices() const;
 
     private:
         friend class Scene;
@@ -155,6 +164,9 @@ namespace scene_editor
         SurfaceMaterial material_;
         float radius_ = 1.0f;
         glm::vec2 planeSize_{20.0f, 20.0f};
+        std::string modelPath_;
+        std::size_t partIndex_ = 0;
+        std::shared_ptr<const model::Part> geometry_;
     };
 
     class Camera

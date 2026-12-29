@@ -18,6 +18,7 @@ namespace scene_editor
         constexpr int kSceneVersion = 1;
         constexpr char kSphere[] = "sphere";
         constexpr char kPlane[] = "plane";
+        constexpr char kGltf[] = "gltf";
         constexpr char kTranslate[] = "translate";
         constexpr char kScale[] = "scale";
         constexpr const char* kRotations[] = {"rotate_x", "rotate_y", "rotate_z"};
@@ -91,12 +92,13 @@ namespace scene_editor
             return WriteTransform(transform, transform.Scale());
         }
 
-        YAML::Node WriteObject(const SceneObject& object)
+        YAML::Node WriteObject(const SceneObject& object, const std::filesystem::path& folder)
         {
             const bool sphere = object.Type() == ObjectType::Sphere;
+            const bool mesh = object.Type() == ObjectType::Mesh;
             const auto& material = object.Material();
             YAML::Node node;
-            node["type"] = sphere ? kSphere : kPlane;
+            node["type"] = sphere ? kSphere : mesh ? kGltf : kPlane;
             node["name"] = object.Name();
             node["visible"] = object.Visible();
             node["color"] = Vector(material.Color());
@@ -133,6 +135,13 @@ namespace scene_editor
                 // Chapter 8 renders a unit sphere. Keep its effective scale in the operation list.
                 node["radius"] = object.Radius();
                 scale *= object.Radius();
+            }
+            else if (mesh)
+            {
+                const std::filesystem::path file(object.ModelPath());
+                const auto relative = file.lexically_relative(folder);
+                node["model"] = (relative.empty() ? file : relative).generic_string();
+                node["part"] = object.PartIndex();
             }
             else
             {
@@ -258,20 +267,52 @@ namespace scene_editor
             pattern.Enabled() = true;
         }
 
-        void ReadObject(const YAML::Node& node, Scene& scene)
+        void ReadProperties(const YAML::Node& node, Scene& scene, SceneObject& object,
+                            const std::string& suffix = {});
+
+        void ReadObject(const YAML::Node& node, Scene& scene,
+                        const std::filesystem::path& basePath)
         {
             const auto type = node["type"].as<std::string>();
             const bool sphere = type == kSphere || type == "Sphere";
-            if (!sphere && type != kPlane && type != "Plane")
+            const bool mesh = type == kGltf || type == "glTF";
+            if (!sphere && !mesh && type != kPlane && type != "Plane")
             {
                 throw YAML::RepresentationException(node.Mark(), "Unknown object " + type);
             }
 
-            auto& object = scene.Add(sphere ? ObjectType::Sphere : ObjectType::Plane);
+            if (!mesh)
+            {
+                auto& object = scene.Add(sphere ? ObjectType::Sphere : ObjectType::Plane);
+                ReadProperties(node, scene, object);
+                return;
+            }
+
+            // 未指定 part 的外部场景导入整个模型。另存时逐部件记录覆盖值。
+            const auto path = std::filesystem::absolute(basePath / node["model"].as<std::string>()).lexically_normal();
+            const auto parts = model::Load(path);
+            const auto first = node["part"].as<std::size_t>(0);
+            if (first >= parts.size())
+            {
+                throw std::runtime_error("Invalid model part");
+            }
+            const auto end = node["part"] ? first + 1 : parts.size();
+            for (auto i = first; i < end; ++i)
+            {
+                auto& object = scene.Add(ObjectType::Mesh);
+                object.SetPart(path.string(), i, parts);
+                ReadProperties(node, scene, object, end - first > 1 ? " " + std::to_string(i + 1) : "");
+            }
+        }
+
+        void ReadProperties(const YAML::Node& node, Scene& scene, SceneObject& object,
+                            const std::string& suffix)
+        {
+            const bool sphere = object.Type() == ObjectType::Sphere;
             if (const auto name = node["name"])
             {
                 const auto value = name.as<std::string>();
-                if (!scene.Rename(object.Id(), value))
+                if (!scene.Rename(object.Id(), value + suffix))
                 {
                     throw YAML::RepresentationException(name.Mark(), "Invalid or duplicate object name");
                 }
@@ -386,7 +427,7 @@ namespace scene_editor
             YAML::Node objects(YAML::NodeType::Sequence);
             for (const auto& object : scene.Objects())
             {
-                objects.push_back(WriteObject(object));
+                objects.push_back(WriteObject(object, std::filesystem::absolute(path).parent_path()));
             }
             root["objects"] = objects;
 
@@ -439,7 +480,7 @@ namespace scene_editor
 
             for (const auto& node : root["objects"])
             {
-                ReadObject(node, loaded);
+                ReadObject(node, loaded, path.parent_path());
             }
             loaded.ClearSelection();
             scene = std::move(loaded);

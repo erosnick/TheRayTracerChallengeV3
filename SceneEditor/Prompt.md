@@ -1450,3 +1450,22 @@ extId`。
 - 对比截图暂存于 `E:/Temp/User/SceneRaster-c0be5ad98d2a441abe61f582903a9afa/Perlin_0.2.png` 和 `Perlin_0.8.png`，等待确认后再提交。
 
 **范围说明**　本次未提交或推送。DXR 仍使用全局 AABB 加线性对象遍历，Perlin 采样使用单个固定频率层。
+
+### 61 · 2026-12-30 · glTF 模型与三角形求交
+
+> 回到主干创建 gltf-import 分支，添加 glTF 文件支持和三角形求交。
+
+**分析**　使用 cgltf 解析 glTF 2.0，复用四条 GPU 路径和 CPU Triangle。当前范围支持节点层级变换、POSITION、NORMAL、索引、多个 primitive 和 PBR 基础材质，不加入纹理、动画、skin、morph。
+
+**实施**　新增 ThirdParty/cgltf 子模块和 ModelImport 共享加载模块。模型部件使用不可变几何数据，SceneEditor 的 YAML 保存 model 与 part，加载时恢复部件和材质。CPU Chapter7、Chapter9、Chapter11 将部件拆为 Triangle。OpenGL Raster、GLSL Compute、DX12 Raster、DXR 复用 Mesh 三角形路径。新增 SceneEditor/models/cube.gltf 和 gltf_scene.yaml。DXR 视场计算与显示输出保持路径一致。
+
+**验证**
+
+- Release 构建通过：SceneEditor、Chapter5、Chapter7、Chapter9、Chapter10、Chapter11。
+- RunTest 通过：Chapter5 109 条断言，Chapter9 25 条断言。
+- glTF CPU 场景运行并输出 PPM。
+- SceneEditor YAML 保存后重新加载，部件数和颜色保持。
+- GPU 探针在 NVIDIA RTX 2060 上完成 OpenGL、GLSL、DX12 Raster、DXR 渲染。
+- 验收图：E:/Temp/User/RTC-validation-1230/gltf-after.png。
+
+**限制**　未加入纹理和法线贴图。DXR 仍使用全局 AABB 与线性对象遍历。GLSL/DXR 探针的选取坐标验证仍需在编辑器交互中复核。

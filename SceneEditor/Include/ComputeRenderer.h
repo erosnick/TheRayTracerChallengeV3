@@ -37,11 +37,19 @@ namespace scene_editor
             glm::ivec4 type;
         };
 
+        struct alignas(16) GpuTriangle
+        {
+            glm::vec4 a;
+            glm::vec4 b;
+            glm::vec4 c;
+        };
+
         bool CreateProgram(std::string& error);
         bool Compile(GLuint shader, std::string& error);
 
         GLuint program_ = 0;
         GLuint objectBuffer_ = 0;
+        GLuint triangleBuffer_ = 0;
         GLuint output_ = 0;
         GLint resolutionLocation_ = -1;
         GLint cameraLocation_ = -1;

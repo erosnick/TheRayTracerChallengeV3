@@ -45,6 +45,13 @@ namespace scene_editor
             glm::vec4 background;
         };
 
+        struct RayTriangleGpu
+        {
+            glm::vec4 a;
+            glm::vec4 b;
+            glm::vec4 c;
+        };
+
         struct RasterConstantsGpu
         {
             glm::mat4 mvp;
@@ -269,6 +276,13 @@ struct RayObject
     float4 patternData;
 };
 
+struct RayTriangle
+{
+    float4 a;
+    float4 b;
+    float4 c;
+};
+
 struct RayPayload
 {
     float4 color;
@@ -282,6 +296,7 @@ struct HitAttributes
 
 RaytracingAccelerationStructure Scene : register(t0);
 StructuredBuffer<RayObject> Objects : register(t1);
+StructuredBuffer<RayTriangle> Triangles : register(t2);
 RWTexture2D<float4> Output : register(u0);
 
 cbuffer CameraData : register(b0)
@@ -332,6 +347,43 @@ bool IntersectObject(RayObject object, float3 origin, float3 direction,
             {
                 localPointTemp = localOrigin + localDirection * localDistance;
                 localNormal = normalize(localPointTemp);
+                hit = true;
+            }
+        }
+    }
+    else if (object.typeData.x > 1.5)
+    {
+        for (uint triangleIndex = (uint)object.typeData.z;
+             triangleIndex < (uint)(object.typeData.z + object.typeData.w); ++triangleIndex)
+        {
+            RayTriangle tri = Triangles[triangleIndex];
+            float3 edge1 = tri.b.xyz - tri.a.xyz;
+            float3 edge2 = tri.c.xyz - tri.a.xyz;
+            float3 directionCross = cross(localDirection, edge2);
+            float determinant = dot(edge1, directionCross);
+            if (abs(determinant) <= 0.00001)
+            {
+                continue;
+            }
+            float inverse = 1.0 / determinant;
+            float3 delta = localOrigin - tri.a.xyz;
+            float u = inverse * dot(delta, directionCross);
+            if (u < 0.0 || u > 1.0)
+            {
+                continue;
+            }
+            float3 originCross = cross(delta, edge1);
+            float v = inverse * dot(localDirection, originCross);
+            if (v < 0.0 || u + v > 1.0)
+            {
+                continue;
+            }
+            float candidate = inverse * dot(edge2, originCross);
+            if (candidate > 0.0001 && candidate < localDistance)
+            {
+                localDistance = candidate;
+                localPointTemp = localOrigin + localDirection * candidate;
+                localNormal = normalize(cross(edge1, edge2));
                 hit = true;
             }
         }
@@ -665,7 +717,8 @@ void RayGen()
     ray.TMin = 0.001;
     ray.TMax = 1000.0;
     TraceRay(Scene, RAY_FLAG_NONE, 0xff, 0, 1, 0, ray, payload);
-    Output[pixel] = payload.color;
+    // 路径计算在线性空间进行，写入纹理时统一编码。
+    Output[pixel] = float4(pow(saturate(payload.color.rgb), 1.0 / 2.2), 1.0);
 }
 
 [shader("miss")]
@@ -712,6 +765,10 @@ void ClosestHit(inout RayPayload payload, HitAttributes attributes)
             const auto dimensions = object.Type() == ObjectType::Sphere
                 ? glm::vec3(object.Radius())
                 : glm::vec3(object.PlaneSize().x, 1.0f, object.PlaneSize().y);
+            if (object.Type() == ObjectType::Mesh)
+            {
+                return object.GetTransform().Matrix();
+            }
             return glm::scale(object.GetTransform().Matrix(), dimensions);
         }
 
@@ -817,6 +874,7 @@ void ClosestHit(inout RayPayload payload, HitAttributes attributes)
         ReleaseTarget();
         sphere_ = {};
         plane_ = {};
+        objectMeshes_.clear();
         rasterConstantBuffers_.clear();
         picker_.Shutdown();
         pipeline_.Reset();
@@ -1135,8 +1193,8 @@ void ClosestHit(inout RayPayload payload, HitAttributes attributes)
         D3D12_DESCRIPTOR_RANGE outputRange{};
         outputRange.RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_UAV;
         outputRange.NumDescriptors = 1;
-        D3D12_ROOT_PARAMETER parameters[4]{};
-        // 根参数顺序必须与 RenderRay 的绑定顺序一致：UAV、TLAS、对象缓冲、相机常量。
+        D3D12_ROOT_PARAMETER parameters[5]{};
+        // 根参数顺序必须与 RenderRay 的绑定顺序一致：UAV、TLAS、对象、三角形、相机。
         parameters[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
         parameters[0].DescriptorTable.NumDescriptorRanges = 1;
         parameters[0].DescriptorTable.pDescriptorRanges = &outputRange;
@@ -1144,9 +1202,11 @@ void ClosestHit(inout RayPayload payload, HitAttributes attributes)
         parameters[1].Descriptor.ShaderRegister = 0;
         parameters[2].ParameterType = D3D12_ROOT_PARAMETER_TYPE_SRV;
         parameters[2].Descriptor.ShaderRegister = 1;
-        parameters[3].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
-        parameters[3].Constants.Num32BitValues = 32;
-        parameters[3].Constants.ShaderRegister = 0;
+        parameters[3].ParameterType = D3D12_ROOT_PARAMETER_TYPE_SRV;
+        parameters[3].Descriptor.ShaderRegister = 2;
+        parameters[4].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
+        parameters[4].Constants.Num32BitValues = 32;
+        parameters[4].Constants.ShaderRegister = 0;
         const D3D12_ROOT_SIGNATURE_DESC rootDescription{
             static_cast<UINT>(std::size(parameters)), parameters, 0, nullptr,
             D3D12_ROOT_SIGNATURE_FLAG_NONE
@@ -1409,6 +1469,39 @@ void ClosestHit(inout RayPayload payload, HitAttributes attributes)
         return true;
     }
 
+    bool Dx12Renderer::CreateObjectMesh(const SceneObject& object, Mesh& mesh,
+                                        std::string& error)
+    {
+        if (object.MeshPositions().empty() || object.MeshIndices().empty()
+            || object.MeshPositions().size() != object.MeshNormals().size())
+        {
+            error = "OBJ mesh has no valid vertices";
+            return false;
+        }
+
+        std::vector<Vertex> vertices;
+        vertices.reserve(object.MeshPositions().size());
+        for (std::size_t index = 0; index < object.MeshPositions().size(); ++index)
+        {
+            vertices.push_back({object.MeshPositions()[index], object.MeshNormals()[index]});
+        }
+        if (!CreateBuffer(vertices.data(), vertices.size() * sizeof(Vertex),
+            mesh.vertexBuffer, error)
+            || !CreateBuffer(object.MeshIndices().data(),
+                object.MeshIndices().size() * sizeof(std::uint32_t),
+                mesh.indexBuffer, error))
+        {
+            return false;
+        }
+        mesh.vertexView = {mesh.vertexBuffer->GetGPUVirtualAddress(),
+            static_cast<UINT>(vertices.size() * sizeof(Vertex)), sizeof(Vertex)};
+        mesh.indexView = {mesh.indexBuffer->GetGPUVirtualAddress(),
+            static_cast<UINT>(object.MeshIndices().size() * sizeof(std::uint32_t)),
+            DXGI_FORMAT_R32_UINT};
+        mesh.indexCount = static_cast<UINT>(object.MeshIndices().size());
+        return true;
+    }
+
     bool Dx12Renderer::CreateTarget(int width, int height)
     {
         // 同时创建两类目标：DX12 离屏纹理用于渲染，OpenGL 纹理用于 ImGui 显示。
@@ -1603,6 +1696,7 @@ void ClosestHit(inout RayPayload payload, HitAttributes attributes)
     {
         // 每帧把可见对象转换为 GPU 结构，确保变换和材质修改立即反映到 DXR 视口。
         std::vector<RayObjectGpu> objects;
+        std::vector<RayTriangleGpu> triangles;
         for (const auto& object : scene.Objects())
         {
             if (!object.Visible())
@@ -1617,6 +1711,21 @@ void ClosestHit(inout RayPayload payload, HitAttributes attributes)
             const auto& pattern = material.Pattern();
             const auto& noise = pattern.Noise();
             const float gradientRepeats = std::abs(object.GetTransform().Scale().x);
+            const auto triangleOffset = static_cast<std::uint32_t>(triangles.size());
+            if (object.Type() == ObjectType::Mesh)
+            {
+                for (std::size_t index = 0; index + 2 < object.MeshIndices().size(); index += 3)
+                {
+                    const auto read = [&](std::size_t offset)
+                    {
+                        return object.MeshPositions()[object.MeshIndices()[offset]];
+                    };
+                    triangles.push_back({glm::vec4(read(index), 1.0f),
+                        glm::vec4(read(index + 1), 1.0f), glm::vec4(read(index + 2), 1.0f)});
+                }
+            }
+            const auto triangleCount = static_cast<std::uint32_t>(triangles.size())
+                - triangleOffset;
             objects.push_back({
                 model,
                 inverse,
@@ -1626,7 +1735,9 @@ void ClosestHit(inout RayPayload payload, HitAttributes attributes)
                     material.Specular(), material.Shininess()),
                 glm::vec4(material.Reflective(), material.Transparency(),
                     material.RefractiveIndex(), 0.0f),
-                glm::vec4(object.Type() == ObjectType::Sphere ? 0.0f : 1.0f),
+                glm::vec4(object.Type() == ObjectType::Sphere ? 0.0f
+                    : object.Type() == ObjectType::Plane ? 1.0f : 2.0f,
+                    0.0f, static_cast<float>(triangleOffset), static_cast<float>(triangleCount)),
                 glm::inverse(pattern.GetTransform().Matrix()),
                 pattern.GetTransform().Matrix(),
                 glm::vec4(pattern.A(), gradientRepeats),
@@ -1645,8 +1756,16 @@ void ClosestHit(inout RayPayload payload, HitAttributes attributes)
                 glm::mat4(1.0f), glm::mat4(1.0f), glm::vec4(0.0f), glm::vec4(0.0f),
                 glm::vec4(0.0f)});
         }
-        return CreateBuffer(objects.data(), objects.size() * sizeof(RayObjectGpu),
-            rayObjectBuffer_, error);
+        if (!CreateBuffer(objects.data(), objects.size() * sizeof(RayObjectGpu),
+            rayObjectBuffer_, error))
+        {
+            return false;
+        }
+        const RayTriangleGpu placeholder{};
+        const void* triangleData = triangles.empty() ? &placeholder : triangles.data();
+        const std::size_t triangleBytes = triangles.empty()
+            ? sizeof(placeholder) : triangles.size() * sizeof(RayTriangleGpu);
+        return CreateBuffer(triangleData, triangleBytes, rayTriangleBuffer_, error);
     }
 
     void Dx12Renderer::RenderRay(const Scene& scene, const Camera& camera)
@@ -1684,14 +1803,17 @@ void ClosestHit(inout RayPayload payload, HitAttributes attributes)
         rayList->SetComputeRootDescriptorTable(0, uav);
         rayList->SetComputeRootShaderResourceView(1, rayTlas_->GetGPUVirtualAddress());
         rayList->SetComputeRootShaderResourceView(2, rayObjectBuffer_->GetGPUVirtualAddress());
+        rayList->SetComputeRootShaderResourceView(3, rayTriangleBuffer_->GetGPUVirtualAddress());
 
         // 使用编辑器相机的正交基生成视锥射线，保持两个视口的视角一致。
         const auto forward = glm::normalize(camera.Target() - camera.Position());
         const auto right = glm::normalize(glm::cross(forward, camera.Up()));
         const auto up = glm::normalize(glm::cross(right, forward));
-        const float halfHeight = std::tan(glm::radians(camera.Fov()) * 0.5f);
-        const float halfWidth = halfHeight * static_cast<float>(width_)
-            / static_cast<float>(height_);
+        // FOV 对应长边，与 CPU 和 GLSL 保持一致。
+        const float aspect = static_cast<float>(width_) / static_cast<float>(height_);
+        const float halfView = std::tan(glm::radians(camera.Fov()) * 0.5f);
+        const float halfWidth = halfView * std::min(1.0f, aspect);
+        const float halfHeight = halfView / std::max(1.0f, aspect);
         RayCameraGpu constants{};
         constants.origin = glm::vec4(camera.Position(), 1.0f);
         constants.forward = glm::vec4(forward, 0.0f);
@@ -1705,7 +1827,7 @@ void ClosestHit(inout RayPayload payload, HitAttributes attributes)
         constants.intensity = glm::vec4(scene.Light().Intensity(), 1.0f);
         constants.background = glm::vec4(kCornflowerBlue[0], kCornflowerBlue[1],
             kCornflowerBlue[2], 1.0f);
-        rayList->SetComputeRoot32BitConstants(3, 32, &constants, 0);
+        rayList->SetComputeRoot32BitConstants(4, 32, &constants, 0);
 
         // Shader Table 记录顺序：RayGen、Miss、ShadowMiss、HitGroup。
         D3D12_DISPATCH_RAYS_DESC dispatch{};
@@ -1802,12 +1924,38 @@ void ClosestHit(inout RayPayload payload, HitAttributes attributes)
         }
         rasterConstantBuffers_.push_back(constantBuffer);
 
-        const auto& mesh = object.Type() == ObjectType::Sphere ? sphere_ : plane_;
+        const Mesh* mesh = nullptr;
+        if (object.Type() == ObjectType::Sphere)
+        {
+            mesh = &sphere_;
+        }
+        else if (object.Type() == ObjectType::Plane)
+        {
+            mesh = &plane_;
+        }
+        else
+        {
+            auto& cached = objectMeshes_[object.Id()];
+            if (cached.source.lock() != object.Geometry())
+            {
+                cached = {};
+                cached.source = object.Geometry();
+            }
+            if (!cached.vertexBuffer)
+            {
+                std::string meshError;
+                if (!CreateObjectMesh(object, cached, meshError))
+                {
+                    return;
+                }
+            }
+            mesh = &cached;
+        }
         commandList_->SetGraphicsRootConstantBufferView(0,
             constantBuffer->GetGPUVirtualAddress());
-        commandList_->IASetVertexBuffers(0, 1, &mesh.vertexView);
-        commandList_->IASetIndexBuffer(&mesh.indexView);
-        commandList_->DrawIndexedInstanced(mesh.indexCount, 1, 0, 0, 0);
+        commandList_->IASetVertexBuffers(0, 1, &mesh->vertexView);
+        commandList_->IASetIndexBuffer(&mesh->indexView);
+        commandList_->DrawIndexedInstanced(mesh->indexCount, 1, 0, 0, 0);
     }
 
     void Dx12Renderer::UploadDisplayTexture()

@@ -11,9 +11,11 @@ namespace scene_editor
     namespace
     {
         constexpr GLuint kObjectBinding = 0;
+        constexpr GLuint kTriangleBinding = 1;
         constexpr GLuint kImageBinding = 0;
         constexpr int kSphere = 0;
         constexpr int kPlane = 1;
+        constexpr int kMesh = 2;
         constexpr float kSphereHalfExtent = 1.0f;
         constexpr float kPlaneHalfExtent = 0.5f;
         constexpr char kComputeSource[] = R"(
@@ -37,9 +39,20 @@ struct ObjectData
     ivec4 type;
 };
 
+struct TriangleData
+{
+    vec4 a;
+    vec4 b;
+    vec4 c;
+};
+
 layout(std430, binding = 0) readonly buffer SceneObjects
 {
     ObjectData objects[];
+};
+layout(std430, binding = 1) readonly buffer SceneTriangles
+{
+    TriangleData triangles[];
 };
 
 uniform ivec2 uResolution;
@@ -56,6 +69,7 @@ uniform int uObjectCount;
 
 const int kSphere = 0;
 const int kPlane = 1;
+const int kMesh = 2;
 const int kStripe = 1;
 const int kGradient = 2;
 const int kRing = 3;
@@ -187,6 +201,42 @@ bool findHit(vec3 origin, vec3 direction, float maxDistance, out Hit closest)
             if (abs(localPosition.x) > 0.5 || abs(localPosition.z) > 0.5)
             {
                 distance = -1.0;
+            }
+        }
+        else if (object.type.x == kMesh)
+        {
+            for (int triangleIndex = object.type.z;
+                 triangleIndex < object.type.z + object.type.w; ++triangleIndex)
+            {
+                TriangleData triangle = triangles[triangleIndex];
+                vec3 edge1 = triangle.b.xyz - triangle.a.xyz;
+                vec3 edge2 = triangle.c.xyz - triangle.a.xyz;
+                vec3 directionCross = cross(localDirection, edge2);
+                float determinant = dot(edge1, directionCross);
+                if (abs(determinant) <= kRayEpsilon)
+                {
+                    continue;
+                }
+                float inverse = 1.0 / determinant;
+                vec3 delta = localOrigin - triangle.a.xyz;
+                float u = inverse * dot(delta, directionCross);
+                if (u < 0.0 || u > 1.0)
+                {
+                    continue;
+                }
+                vec3 originCross = cross(delta, edge1);
+                float v = inverse * dot(localDirection, originCross);
+                if (v < 0.0 || u + v > 1.0)
+                {
+                    continue;
+                }
+                float candidate = inverse * dot(edge2, originCross);
+                if (candidate > kRayEpsilon
+                    && (distance <= kRayEpsilon || candidate < distance))
+                {
+                    distance = candidate;
+                    localNormal = normalize(cross(edge1, edge2));
+                }
             }
         }
 
@@ -379,6 +429,7 @@ void main()
         }
 
         glGenBuffers(1, &objectBuffer_);
+        glGenBuffers(1, &triangleBuffer_);
         return true;
     }
 
@@ -393,6 +444,11 @@ void main()
         {
             glDeleteBuffers(1, &objectBuffer_);
             objectBuffer_ = 0;
+        }
+        if (triangleBuffer_ != 0)
+        {
+            glDeleteBuffers(1, &triangleBuffer_);
+            triangleBuffer_ = 0;
         }
         if (program_ != 0)
         {
@@ -433,6 +489,7 @@ void main()
         }
 
         std::vector<GpuObject> objects;
+        std::vector<GpuTriangle> triangles;
         objects.reserve(scene.Objects().size());
         for (const auto& object : scene.Objects())
         {
@@ -446,11 +503,26 @@ void main()
             {
                 model = glm::scale(model, glm::vec3(object.Radius()));
             }
-            else
+            else if (object.Type() == ObjectType::Plane)
             {
                 const auto size = object.PlaneSize();
                 model = glm::scale(model, glm::vec3(size.x, 1.0f, size.y));
             }
+
+            const int triangleOffset = static_cast<int>(triangles.size());
+            if (object.Type() == ObjectType::Mesh)
+            {
+                for (std::size_t index = 0; index + 2 < object.MeshIndices().size(); index += 3)
+                {
+                    const auto read = [&](std::size_t offset)
+                    {
+                        return object.MeshPositions()[object.MeshIndices()[offset]];
+                    };
+                    triangles.push_back({glm::vec4(read(index), 1.0f),
+                        glm::vec4(read(index + 1), 1.0f), glm::vec4(read(index + 2), 1.0f)});
+                }
+            }
+            const int triangleCount = static_cast<int>(triangles.size()) - triangleOffset;
 
             const auto& material = object.Material();
             objects.push_back({
@@ -462,14 +534,16 @@ void main()
                 glm::vec4(material.Ambient(), material.Diffuse(), material.Specular(), material.Shininess()),
                 glm::vec4(material.Pattern().A(), 1.0f),
                 glm::vec4(material.Pattern().B(), 1.0f),
-                glm::vec4(object.Type() == ObjectType::Sphere ? kSphereHalfExtent : kPlaneHalfExtent,
+                glm::vec4(object.Type() == ObjectType::Sphere ? kSphereHalfExtent
+                    : object.Type() == ObjectType::Plane ? kPlaneHalfExtent : 1.0f,
                     std::abs(object.GetTransform().Scale().x), 0.0f, 0.0f),
                 glm::vec4(material.Pattern().Noise().enabled() ? 1.0f : 0.0f,
                     material.Pattern().Noise().strength(), material.Pattern().Noise().frequency(), 0.0f),
                 glm::vec4(material.Reflective(), material.Transparency(), material.RefractiveIndex(), 0.0f),
-                glm::ivec4(object.Type() == ObjectType::Sphere ? kSphere : kPlane,
+                glm::ivec4(object.Type() == ObjectType::Sphere ? kSphere
+                    : object.Type() == ObjectType::Plane ? kPlane : kMesh,
                     material.Pattern().Enabled() ? static_cast<int>(material.Pattern().Type()) + 1 : 0,
-                    0, 0)
+                    triangleOffset, triangleCount)
             });
         }
 
@@ -477,6 +551,11 @@ void main()
         const auto bytes = static_cast<GLsizeiptr>(objects.size() * sizeof(GpuObject));
         glBufferData(GL_SHADER_STORAGE_BUFFER, bytes, objects.empty() ? nullptr : objects.data(), GL_DYNAMIC_DRAW);
         glBindBufferBase(GL_SHADER_STORAGE_BUFFER, kObjectBinding, objectBuffer_);
+        glBindBuffer(GL_SHADER_STORAGE_BUFFER, triangleBuffer_);
+        glBufferData(GL_SHADER_STORAGE_BUFFER,
+            static_cast<GLsizeiptr>(triangles.size() * sizeof(GpuTriangle)),
+            triangles.empty() ? nullptr : triangles.data(), GL_DYNAMIC_DRAW);
+        glBindBufferBase(GL_SHADER_STORAGE_BUFFER, kTriangleBinding, triangleBuffer_);
 
         const float aspect = static_cast<float>(width_) / static_cast<float>(height_);
         const float halfView = std::tan(glm::radians(camera.Fov()) * 0.5f);
