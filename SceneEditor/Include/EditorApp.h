@@ -2,6 +2,7 @@
 
 #include <array>
 #include <filesystem>
+#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
@@ -13,8 +14,7 @@
 #include <imgui.h>
 #include <ImGuizmo.h>
 
-#include "ComputeRenderer.h"
-#include "Renderer.h"
+#include "Rhi.h"
 #include "SceneTypes.h"
 
 namespace scene_editor
@@ -51,6 +51,7 @@ namespace scene_editor
         void HandleShortcuts();
         void DrawUnsavedPopup();
         void DrawDeletePopup();
+        bool SelectBackend(RenderBackend backend, std::string& error);
         void AddObject(ObjectType type);
         glm::vec3 NextColor();
         void BeginRename();
@@ -83,8 +84,9 @@ namespace scene_editor
         Scene savedScene_;
         Camera camera_;
         Camera savedCamera_;
-        Renderer renderer_;
-        ComputeRenderer computeRenderer_;
+        std::unique_ptr<IViewportBackend> rasterBackend_;
+        std::unique_ptr<IViewportBackend> rayBackend_;
+        RenderBackend backend_ = RenderBackend::OpenGL;
         ImGuiStyle baseStyle_;
         ImGuizmo::OPERATION gizmoOperation_ = ImGuizmo::TRANSLATE;
         ImGuizmo::MODE gizmoMode_ = ImGuizmo::LOCAL;

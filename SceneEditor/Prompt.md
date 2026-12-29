@@ -1345,3 +1345,71 @@ extId`。
 - SceneEditor Release 构建通过，0 个警告、0 个错误。
 - SceneEditor 启动 3 秒未退出。
 - `git diff --check` 通过。
+
+### 50 · 2026-12-29 · DX12 后端代码注释
+
+> 为DX12后端实现添加详细的代码注释，后续实现新功能都这样添加注释。
+
+**分析**　DX12 后端包含 RHI 适配、离屏目标、光栅 PSO、DXR State Object、加速结构、场景缓冲、readback 和 OpenGL 显示桥接。注释应说明数据布局、资源状态、绑定顺序和当前实现范围，便于后续扩展。
+
+**实施**　为 `Dx12Renderer.h/.cpp` 增加分段注释，覆盖 GPU 结构与 HLSL 布局、初始化和清理顺序、适配器与 DXR 特性检测、光栅和 DXR 管线、Shader Table、全局 AABB、对象上传、射线调度、readback 行跨度和 OpenGL 纹理上传。删除临时 DXR 日志，恢复默认 OpenGL 启动，并恢复 DX12 拾取器初始化。后续 SceneEditor 功能继续按代码块说明目的、数据关系和限制。
+
+**验证**
+
+- SceneEditor Release 构建通过，0 个警告、0 个错误。
+- SceneEditor 启动 3 秒后保持运行，随后正常结束测试进程。
+- 默认后端恢复为 OpenGL，DX12 拾取器初始化路径已恢复。
+- `git diff --check` 通过。
+
+**范围说明**　DXR 当前仍使用覆盖场景的单个全局 AABB，命中着色器线性遍历对象缓冲区。DX12 图像通过 CPU readback 后上传到 OpenGL，尚未实现跨 API 纹理共享和独立对象 BVH。
+
+### 51 · 2026-12-29 · 修复视口分栏拖动时刷新闪烁
+
+> 渲染看起来正常，但是视口刷新有问题，拖动中间的视口分栏渲染时隐时现。
+
+**分析**　栅格视口先提交 `ImGui::Image`，之后才调用 `rasterBackend_->Render()`。分栏拖动会让后端每帧重建尺寸相关纹理，Image 在本帧渲染前读取新纹理，导致空白或上一帧内容。Ray Trace 视口原本先渲染再显示，因此表现不同。
+
+**实施**　栅格视口改为先执行后端渲染，再提交 `ImGui::Image`，最后处理悬停输入并绘制灯光标记、Gizmo 和 FPS 覆盖层。没有改变后端资源或分栏布局逻辑。输入沿用原有顺序，渲染结果最多延后一帧反映输入。
+
+**验证**
+
+- SceneEditor Release 构建通过，0 个警告、0 个错误。
+- SceneEditor 启动 3 秒保持运行。
+- 最大化窗口中自动拖动中间分隔条后，两个视口持续显示背景和网格，没有出现空白帧。
+- `git diff --check` 通过。
+
+**范围说明**　分栏缩到小于最小视口尺寸时仍会跳过该视口渲染，这是现有保护逻辑。自动拖动测试使用空场景，未覆盖复杂反射场景的长时间拖动。
+
+### 52 · 2026-12-29 · 修复 DX12 光栅视口只显示背景
+
+> DX12光栅化只显示背景色，但是场景中的物体虽然没有绘制，但是能够被选中
+
+**分析**　CPU 拾取复用正常，readback 也已修复，问题位于 DX12 图形 PSO。`D3D12_GRAPHICS_PIPELINE_STATE_DESC` 使用零初始化，`SampleMask` 保持为 0，导致所有光栅样本被屏蔽，最终只剩清屏色。
+
+**实施**　将 `SampleMask` 设置为 `D3D12_DEFAULT_SAMPLE_MASK`。光栅顶点着色器补充 OpenGL 到 D3D12 的 Y、Z 裁剪空间转换。像素着色器恢复选中高亮。DX12 后端选择保持左侧为光栅，DXR 仅用于右侧光追视口。
+
+**验证**
+
+- Release 和 Debug x64 构建通过，0 个警告、0 个错误。
+- Display 2 上的 DX12 后端独立纹理测试通过。球体和平面均产生像素，不再只有 CornflowerBlue。
+- 513x395、384x512 和 512x512 三种尺寸均通过 CPU 拾取对照，最多一个边界采样差异。
+- `git diff --check` 通过。
+
+**遗留问题**　未在桌面窗口上完成手工拖动分栏验证。独立纹理测试覆盖了渲染输出和拾取几何的一致性。
+
+### 53 · 2026-12-29 · 为 DX12 Raster 添加 Checker Pattern
+
+> DX12 Raster没有渲染出Checker
+
+**分析**　DX12 光栅像素着色器此前只读取对象颜色，没有读取 `SurfacePattern`。GLSL 路径会把世界命中点还原到对象空间，再应用 Pattern 的逆变换和 Checker 单元判断。
+
+**实施**　扩展 DX12 光栅根常量到 64 DWORD。顶点着色器传递对象空间坐标，像素着色器接收三个逆 Pattern 矩阵行，按平面规则固定对象空间 y，并计算 Checker 的 A/B 颜色。Pattern B 复用灯光、强度和观察点常量未使用的 w 分量，保留现有根常量布局。非 Checker Pattern 继续使用对象颜色。
+
+**验证**
+
+- Release x64 构建通过，0 个警告、0 个错误。
+- Display 2 的 DX12 后端独立纹理测试显示 Checker，覆盖默认变换和 `scale = [0.05, 1, 0.05]` 场景。
+- 编辑器启动 3 秒保持运行，随后正常退出。
+- `git diff --check` 通过。
+
+**范围说明**　本次只补齐 DX12 Raster 的 Checker。Stripe、Gradient、Ring 和 Perlin 仍由 OpenGL/GLSL 路径处理。

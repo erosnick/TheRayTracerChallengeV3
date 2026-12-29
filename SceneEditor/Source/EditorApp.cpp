@@ -245,7 +245,7 @@ namespace scene_editor
             return false;
         }
 
-        if (!renderer_.Init(error) || !computeRenderer_.Init(error))
+        if (!SelectBackend(RenderBackend::OpenGL, error))
         {
             Shutdown();
             return false;
@@ -296,8 +296,16 @@ namespace scene_editor
     {
         if (ImGui::GetCurrentContext())
         {
-            renderer_.Shutdown();
-            computeRenderer_.Shutdown();
+            if (rasterBackend_)
+            {
+                rasterBackend_->Shutdown();
+                rasterBackend_.reset();
+            }
+            if (rayBackend_)
+            {
+                rayBackend_->Shutdown();
+                rayBackend_.reset();
+            }
             if (ImGui::GetIO().BackendRendererUserData)
             {
                 ImGui_ImplOpenGL3_Shutdown();
@@ -314,6 +322,31 @@ namespace scene_editor
             window_ = nullptr;
         }
         glfwTerminate();
+    }
+
+    bool EditorApp::SelectBackend(RenderBackend backend, std::string& error)
+    {
+        auto raster = CreateRasterBackend(backend);
+        auto ray = CreateRayBackend(backend);
+        if (!raster->Init(error) || !ray->Init(error))
+        {
+            raster->Shutdown();
+            ray->Shutdown();
+            return false;
+        }
+
+        if (rasterBackend_)
+        {
+            rasterBackend_->Shutdown();
+        }
+        if (rayBackend_)
+        {
+            rayBackend_->Shutdown();
+        }
+        rasterBackend_ = std::move(raster);
+        rayBackend_ = std::move(ray);
+        backend_ = backend;
+        return true;
     }
 
     void EditorApp::DrawUi()
@@ -491,6 +524,40 @@ namespace scene_editor
         ImGui::SameLine();
         DrawPalette();
 
+        ImGui::SameLine(0, gap);
+        ImGui::SetNextItemWidth(180.0f);
+        if (ImGui::BeginCombo("##RenderBackend", RenderBackendName(backend_)))
+        {
+            for (const auto backend : {RenderBackend::OpenGL,
+                                       RenderBackend::Dx12Raster,
+                                       RenderBackend::Dx12RayTracing})
+            {
+                const bool selected = backend == backend_;
+                if (ImGui::Selectable(RenderBackendName(backend), selected))
+                {
+                    if (!selected)
+                    {
+                        std::string error;
+                        if (!SelectBackend(backend, error))
+                        {
+                            status_ = error;
+                        }
+                        else
+                        {
+                            status_ = std::string("Backend: ")
+                                + RenderBackendName(backend);
+                        }
+                    }
+                }
+                if (selected)
+                {
+                    ImGui::SetItemDefaultFocus();
+                }
+            }
+            ImGui::EndCombo();
+        }
+        ImGui::SetItemTooltip("Select the raster and ray tracing RHI backends.");
+
         // Wrap the gizmo controls together on narrow windows.
         constexpr float gizmoWidth = 375.0f;
         const float rightEdge = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x;
@@ -655,22 +722,29 @@ namespace scene_editor
         }
 
         const auto& io = ImGui::GetIO();
-        renderer_.Resize(static_cast<int>(size.x * io.DisplayFramebufferScale.x),
-                         static_cast<int>(size.y * io.DisplayFramebufferScale.y));
-        if (!renderer_.Texture())
+        if (!rasterBackend_)
+        {
+            ImGui::TextUnformatted("Raster backend unavailable");
+            ImGui::End();
+            return;
+        }
+        rasterBackend_->Resize(static_cast<int>(size.x * io.DisplayFramebufferScale.x),
+            static_cast<int>(size.y * io.DisplayFramebufferScale.y));
+        if (!rasterBackend_->Texture())
         {
             ImGui::TextUnformatted("Viewport framebuffer unavailable");
             ImGui::End();
             return;
         }
 
-        // ImGui samples the texture later, after input has updated this frame.
-        ImGui::Image(static_cast<ImTextureID>(renderer_.Texture()), size, {0, 1}, {1, 0});
+        // Render before sampling. Resize reallocates the texture during splitter
+        // drags, so sampling first can show an uninitialized frame.
+        rasterBackend_->Render(scene_, camera_);
+        ImGui::Image(static_cast<ImTextureID>(rasterBackend_->Texture()), size, {0, 1}, {1, 0});
         const bool hovered = ImGui::IsItemHovered();
         DrawLightMarker(origin, size);
         DrawGizmo(origin, size);
         HandleViewportInput(hovered, origin, size);
-        renderer_.Render(scene_, camera_);
         DrawFps(origin);
         ImGui::End();
     }
@@ -690,17 +764,23 @@ namespace scene_editor
         }
 
         const auto& io = ImGui::GetIO();
-        computeRenderer_.Resize(static_cast<int>(size.x * io.DisplayFramebufferScale.x),
-                                static_cast<int>(size.y * io.DisplayFramebufferScale.y));
-        if (!computeRenderer_.Texture())
+        if (!rayBackend_)
+        {
+            ImGui::TextUnformatted("Ray backend unavailable");
+            ImGui::End();
+            return;
+        }
+        rayBackend_->Resize(static_cast<int>(size.x * io.DisplayFramebufferScale.x),
+            static_cast<int>(size.y * io.DisplayFramebufferScale.y));
+        if (!rayBackend_->Texture())
         {
             ImGui::TextUnformatted("Compute output unavailable");
             ImGui::End();
             return;
         }
 
-        computeRenderer_.Render(scene_, camera_);
-        ImGui::Image(static_cast<ImTextureID>(computeRenderer_.Texture()), size, {0, 1}, {1, 0});
+        rayBackend_->Render(scene_, camera_);
+        ImGui::Image(static_cast<ImTextureID>(rayBackend_->Texture()), size, {0, 1}, {1, 0});
         DrawLightMarker(origin, size);
         DrawFps(origin);
         ImGui::End();
@@ -1004,7 +1084,11 @@ namespace scene_editor
             else
             {
                 std::uint64_t id = 0;
-                renderer_.Pick(scene_, camera_, {mouse.x, mouse.y}, {origin.x, origin.y}, {size.x, size.y}, id);
+                if (rasterBackend_)
+                {
+                    rasterBackend_->Pick(scene_, camera_, {mouse.x, mouse.y},
+                        {origin.x, origin.y}, {size.x, size.y}, id);
+                }
                 CancelRename();
                 scene_.Select(id);
             }
