@@ -53,8 +53,6 @@ namespace scene_editor
             UINT indexCount = 0;
         };
 
-        // 光栅根签名接收基础光照数据和三个逆 Pattern 矩阵行。
-        static constexpr UINT kRootDwordCount = 64;
         static constexpr int kSphereSegments = 48;
         static constexpr int kSphereRings = 24;
         static constexpr float kSphereHalfExtent = 1.0f;
@@ -90,7 +88,8 @@ namespace scene_editor
         int height_ = 0;
         GLuint displayTexture_ = 0;
         std::vector<std::uint8_t> pixels_;
-        std::vector<std::uint32_t> constants_;
+        // 每次 DrawObject 使用独立的 256 字节常量缓冲，避免后续绘制覆盖前一对象的数据。
+        std::vector<Microsoft::WRL::ComPtr<ID3D12Resource>> rasterConstantBuffers_;
 
         // DX12 设备和命令提交对象。
         Microsoft::WRL::ComPtr<IDXGIFactory6> factory_;

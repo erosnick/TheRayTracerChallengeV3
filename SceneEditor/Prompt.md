@@ -1413,3 +1413,21 @@ extId`。
 - `git diff --check` 通过。
 
 **范围说明**　本次只补齐 DX12 Raster 的 Checker。Stripe、Gradient、Ring 和 Perlin 仍由 OpenGL/GLSL 路径处理。
+
+### 54 · 2026-12-29 · 补齐 DX12 Pattern 和 DXR 折射
+
+> DXR没有支持Pattern。DX12 Raster需要支持其他Pattern。DXR的折射没有效果
+
+**分析**　DXR 对象缓冲只保存基础颜色，光栅路径此前只支持 Checker。DXR 的折射使用单次 `TraceSurface`，没有递归路径，也没有区分进入和离开介质，因此透明材质无法穿过物体继续求交。
+
+**实施**　光栅路径改用每对象 512 字节常量缓冲，支持 Stripe、Gradient、Ring 和 Checker 的颜色、对象空间坐标、Pattern 逆变换和正变换。DXR 对象缓冲同步保存相同 Pattern 数据，并在手动求交后的直接光照中采样 Pattern。DXR 反射和折射改为固定路径队列，加入介质 IOR、Schlick 反射率、全反射判断和 4 层路径深度限制。
+
+**验证**
+
+- Release x64 构建通过，0 个警告、0 个错误。
+- Display 2 独立测试覆盖 Stripe、Gradient、Ring、Checker。DX12 Raster 和 DXR 输出哈希一致。
+- 透明球体前后图像有 7087 个像素变化，折射路径已穿过球体继续命中平面。
+- DXR Shader 运行时编译通过。
+- `git diff --check` 通过。
+
+**范围说明**　四种 Pattern 已接入两条 DX12 路径。Perlin 噪声参数仍未在 DX12 Shader 中实现。DXR 仍使用全局 AABB 加线性对象遍历。

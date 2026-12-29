@@ -1,6 +1,7 @@
 #include "Dx12Renderer.h"
 
 #include <algorithm>
+#include <array>
 #include <cstring>
 #include <limits>
 
@@ -23,6 +24,11 @@ namespace scene_editor
             glm::vec4 material;
             glm::vec4 optical;
             glm::vec4 typeData;
+            glm::mat4 inversePattern;
+            glm::mat4 patternTransform;
+            glm::vec4 patternA;
+            glm::vec4 patternB;
+            glm::vec4 patternData;
         };
 
         // 相机常量与 HLSL CameraData 一一对应。viewport.z 存放可见物体数量，
@@ -39,25 +45,37 @@ namespace scene_editor
             glm::vec4 background;
         };
 
-        constexpr std::size_t kPatternRowsOffset = 52;
-        constexpr float kSelectedFlag = 1.0f;
-        constexpr float kCheckerFlag = 2.0f;
-        constexpr float kPlaneFlag = 4.0f;
+        struct RasterConstantsGpu
+        {
+            glm::mat4 mvp;
+            glm::mat4 model;
+            glm::vec4 color;
+            glm::vec4 material;
+            glm::vec4 lightPosition;
+            glm::vec4 intensity;
+            glm::vec4 eye;
+            glm::mat4 inversePattern;
+            glm::mat4 patternTransform;
+            glm::vec4 patternA;
+            glm::vec4 patternB;
+            glm::vec4 patternData;
+        };
 
         constexpr char kRasterShader[] = R"(
 cbuffer RootConstants : register(b0)
 {
     float4x4 uMvp;
     float4x4 uModel;
-    float3 uColor;
-    float uFlags;
+    float4 uColor;
     float4 uMaterial;
     float4 uLightPosition;
     float4 uIntensity;
     float4 uEye;
-    float4 uPatternInverse0;
-    float4 uPatternInverse1;
-    float4 uPatternInverse2;
+    float4x4 uInversePattern;
+    float4x4 uPatternTransform;
+    float4 uPatternA;
+    float4 uPatternB;
+    float4 uPatternData;
 };
 
 struct VertexInput
@@ -73,9 +91,6 @@ struct VertexOutput
     float3 normal : TEXCOORD1;
     float3 objectPosition : TEXCOORD2;
 };
-
-static const float kCheckerFlag = 2.0;
-static const float kPlaneFlag = 4.0;
 
 VertexOutput VSMain(VertexInput input)
 {
@@ -94,31 +109,50 @@ VertexOutput VSMain(VertexInput input)
     return output;
 }
 
-float3 PatternPoint(float3 objectPosition)
+float3 PerlinPoint(float3 inputCoord)
 {
-    // 平面 Pattern 在对象空间固定 y，保持与 OpenGL 和 CPU 路径一致。
-    const bool isPlane = fmod(floor(uFlags / kPlaneFlag), 2.0) > 0.5;
-    if (isPlane)
+    if (uPatternData.z < 0.5 || uPatternData.w == 0.0)
     {
-        objectPosition.y = 0.0;
+        return inputCoord;
     }
-    const float4 localPoint = float4(objectPosition, 1.0);
-    float3 patternPoint = float3(dot(uPatternInverse0, localPoint),
-        dot(uPatternInverse1, localPoint), dot(uPatternInverse2, localPoint));
-    if (isPlane)
-    {
-        patternPoint.y = 0.0;
-    }
-    return patternPoint;
+    return inputCoord;
 }
 
 float3 PatternColor(float3 objectPosition)
 {
-    const float3 patternPoint = PatternPoint(objectPosition);
+    const bool isPlane = floor(uPatternData.y / 4.0) > 0.5;
+    const int patternType = (int)fmod(uPatternData.y, 4.0);
+    if (isPlane)
+    {
+        objectPosition.y = 0.0;
+    }
+    float3 patternPoint = mul(uInversePattern, float4(objectPosition, 1.0)).xyz;
+    if (isPlane)
+    {
+        patternPoint.y = 0.0;
+    }
+    patternPoint = PerlinPoint(patternPoint);
+
+    if (patternType == 1)
+    {
+        return fmod(floor(patternPoint.x), 2.0) == 0.0 ? uPatternA.rgb : uPatternB.rgb;
+    }
+    if (patternType == 2)
+    {
+        const float offset = isPlane ? 0.5 : 1.0;
+        const float3 gradientPoint = mul(uPatternTransform,
+            float4(objectPosition + float3(offset, 0.0, 0.0), 1.0)).xyz;
+        return lerp(uPatternA.rgb, uPatternB.rgb,
+            frac(gradientPoint.x * uPatternA.w));
+    }
+    if (patternType == 3)
+    {
+        const float radius = length(patternPoint.xz);
+        return fmod(floor(radius), 2.0) == 0.0 ? uPatternA.rgb : uPatternB.rgb;
+    }
     const float cell = floor(patternPoint.x) + floor(patternPoint.y)
         + floor(patternPoint.z);
-    const float3 patternB = float3(uLightPosition.w, uIntensity.w, uEye.w);
-    return fmod(cell, 2.0) == 0.0 ? uColor : patternB;
+    return fmod(cell, 2.0) == 0.0 ? uPatternA.rgb : uPatternB.rgb;
 }
 
 float4 PSMain(VertexOutput input) : SV_TARGET
@@ -131,9 +165,9 @@ float4 PSMain(VertexOutput input) : SV_TARGET
     float diffuse = max(dot(normal, light), 0.0);
     float3 reflected = reflect(-light, normal);
     float specular = pow(max(dot(reflected, eye), 0.0), max(uMaterial.w, 0.001));
-    const bool checkerEnabled = fmod(floor(uFlags / kCheckerFlag), 2.0) > 0.5;
-    const bool selected = fmod(uFlags, 2.0) > 0.5;
-    const float3 baseColor = checkerEnabled ? PatternColor(input.objectPosition) : uColor;
+    const bool patternEnabled = uPatternData.x > 0.5;
+    const bool selected = uColor.w > 0.5;
+    const float3 baseColor = patternEnabled ? PatternColor(input.objectPosition) : uColor.rgb;
     float3 color = baseColor * (uMaterial.x + uMaterial.y * diffuse);
     if (diffuse > 0.0)
     {
@@ -166,6 +200,11 @@ struct RayObject
     float4 material;
     float4 optical;
     float4 typeData;
+    float4x4 inversePattern;
+    float4x4 patternTransform;
+    float4 patternA;
+    float4 patternB;
+    float4 patternData;
 };
 
 struct RayPayload
@@ -298,6 +337,46 @@ bool Blocked(float3 origin, float3 direction, float maxDistance)
     return distance < maxDistance;
 }
 
+float3 PatternColor(RayObject object, float3 worldPosition)
+{
+    const bool isPlane = floor(object.patternData.y / 4.0) > 0.5;
+    const int patternType = (int)fmod(object.patternData.y, 4.0);
+    float3 localSurface = mul(object.inverseModel, float4(worldPosition, 1.0)).xyz;
+    if (isPlane)
+    {
+        localSurface.y = 0.0;
+    }
+    float3 patternCoord = mul(object.inversePattern,
+        float4(localSurface, 1.0)).xyz;
+    if (isPlane)
+    {
+        patternCoord.y = 0.0;
+    }
+
+    if (patternType == 1)
+    {
+        return fmod(floor(patternCoord.x), 2.0) == 0.0
+            ? object.patternA.rgb : object.patternB.rgb;
+    }
+    if (patternType == 2)
+    {
+        const float offset = isPlane ? 0.5 : 1.0;
+        const float3 gradientCoord = mul(object.patternTransform,
+            float4(localSurface + float3(offset, 0.0, 0.0), 1.0)).xyz;
+        return lerp(object.patternA.rgb, object.patternB.rgb,
+            frac(gradientCoord.x * object.patternA.w));
+    }
+    if (patternType == 3)
+    {
+        const float radius = length(patternCoord.xz);
+        return fmod(floor(radius), 2.0) == 0.0
+            ? object.patternA.rgb : object.patternB.rgb;
+    }
+    const float cell = floor(patternCoord.x) + floor(patternCoord.y)
+        + floor(patternCoord.z);
+    return fmod(cell, 2.0) == 0.0 ? object.patternA.rgb : object.patternB.rgb;
+}
+
 float3 TraceSurface(float3 origin, float3 direction)
 {
     // 计算一次直接光照。阴影通过同一套对象求交实现硬阴影。
@@ -318,51 +397,115 @@ float3 TraceSurface(float3 origin, float3 direction)
     float diffuse = max(dot(normal, lightDirection), 0.0);
     float3 reflectedLight = reflect(-lightDirection, normal);
     float specular = pow(max(dot(reflectedLight, eye), 0.0), max(object.material.w, 0.001));
-    float3 color = object.color.rgb * (object.material.x + object.material.y * diffuse);
+    const bool patternEnabled = object.patternData.x > 0.5;
+    const float3 baseColor = patternEnabled
+        ? PatternColor(object, hitPoint) : object.color.rgb;
+    float3 color = baseColor * (object.material.x + object.material.y * diffuse);
     if (diffuse > 0.0)
     {
         color += object.material.z * specular;
     }
     if (Blocked(hitPoint + normal * 0.001, lightDirection, lightDistance))
     {
-        color = object.color.rgb * object.material.x;
+        color = baseColor * object.material.x;
     }
     color *= lightIntensity.rgb;
     return color;
 }
 
-float3 TraceColor(float3 origin, float3 direction, uint depth)
+float schlick(float cosine, float etaI, float etaT)
 {
-    // 在直接光照基础上追加一层反射和折射近似，限制深度避免递归失控。
-    float3 color = TraceSurface(origin, direction);
-    if (depth >= 2)
+    float ratio = etaI / etaT;
+    float sineSquared = ratio * ratio * (1.0 - cosine * cosine);
+    if (sineSquared > 1.0)
     {
-        return color;
+        return 1.0;
     }
-    uint index;
-    float distance;
-    float3 normal;
-    if (!SceneHit(origin, direction, index, distance, normal))
+    float cosineT = sqrt(1.0 - sineSquared);
+    cosine = etaI > etaT ? cosineT : cosine;
+    float normalReflectance = (etaI - etaT) / (etaI + etaT);
+    normalReflectance *= normalReflectance;
+    return normalReflectance + (1.0 - normalReflectance) * pow(1.0 - cosine, 5.0);
+}
+
+struct TracePath
+{
+    float3 origin;
+    float3 direction;
+    float3 throughput;
+    float ior;
+    uint depth;
+};
+
+float3 TraceColor(float3 origin, float3 direction, uint depth, float currentIor)
+{
+    // DXR Library 不允许递归函数。用固定路径队列展开反射和折射分支。
+    static const uint kMaxTracePaths = 16;
+    static const uint kMaxTraceDepth = 4;
+    TracePath paths[kMaxTracePaths];
+    paths[0].origin = origin;
+    paths[0].direction = direction;
+    paths[0].throughput = 1.0;
+    paths[0].ior = currentIor;
+    paths[0].depth = depth;
+    uint pathCount = 1;
+    float3 color = 0.0;
+
+    for (uint pathIndex = 0; pathIndex < kMaxTracePaths && pathIndex < pathCount; ++pathIndex)
     {
-        return color;
-    }
-    RayObject object = Objects[index];
-    normal = dot(normal, -direction) < 0.0 ? -normal : normal;
-    float3 hitPoint = origin + direction * distance;
-    if (object.optical.x > 0.0)
-    {
-        float3 reflected = reflect(direction, normal);
-        color = lerp(color, TraceSurface(hitPoint + normal * 0.001, reflected),
-            saturate(object.optical.x));
-    }
-    if (object.optical.y > 0.0)
-    {
-        float3 refracted = refract(direction, normal,
-            1.0 / max(object.optical.z, 0.0001));
-        if (dot(refracted, refracted) > 0.0001)
+        const TracePath path = paths[pathIndex];
+        uint index;
+        float distance;
+        float3 normal;
+        if (!SceneHit(path.origin, path.direction, index, distance, normal))
         {
-            color = lerp(color, TraceSurface(hitPoint - normal * 0.001, refracted),
-                saturate(object.optical.y));
+            color += path.throughput * background.rgb;
+            continue;
+        }
+        RayObject object = Objects[index];
+        const float3 hitPoint = path.origin + path.direction * distance;
+        const float3 surfaceColor = TraceSurface(path.origin, path.direction);
+        const bool inside = dot(normal, path.direction) > 0.0;
+        normal = inside ? -normal : normal;
+        const float etaI = path.ior;
+        const float etaT = inside ? 1.0 : max(object.optical.z, 0.0001);
+        const float cosineI = clamp(dot(-path.direction, normal), 0.0, 1.0);
+        float reflectionWeight = saturate(object.optical.x);
+        float refractionWeight = saturate(object.optical.y);
+        if (reflectionWeight > 0.0 && refractionWeight > 0.0)
+        {
+            const float reflectance = schlick(cosineI, etaI, etaT);
+            reflectionWeight *= reflectance;
+            refractionWeight *= 1.0 - reflectance;
+        }
+        color += path.throughput * surfaceColor
+            * max(0.0, 1.0 - reflectionWeight - refractionWeight);
+        if (path.depth >= kMaxTraceDepth)
+        {
+            continue;
+        }
+        if (reflectionWeight > 0.0 && pathCount < kMaxTracePaths)
+        {
+            paths[pathCount].origin = hitPoint + normal * 0.001;
+            paths[pathCount].direction = normalize(reflect(path.direction, normal));
+            paths[pathCount].throughput = path.throughput * reflectionWeight;
+            paths[pathCount].ior = etaI;
+            paths[pathCount].depth = path.depth + 1;
+            ++pathCount;
+        }
+        const float ratio = etaI / etaT;
+        const float sineSquaredT = ratio * ratio * (1.0 - cosineI * cosineI);
+        if (refractionWeight > 0.0 && sineSquaredT <= 1.0
+            && pathCount < kMaxTracePaths)
+        {
+            const float cosineT = sqrt(1.0 - sineSquaredT);
+            paths[pathCount].origin = hitPoint - normal * 0.001;
+            paths[pathCount].direction = normalize(path.direction * ratio
+                + normal * (ratio * cosineI - cosineT));
+            paths[pathCount].throughput = path.throughput * refractionWeight;
+            paths[pathCount].ior = etaT;
+            paths[pathCount].depth = path.depth + 1;
+            ++pathCount;
         }
     }
     return color;
@@ -381,7 +524,7 @@ void RayGen()
         + cameraUp.xyz * offset.y * cameraViewport.y);
     RayPayload payload;
     payload.depth = 0;
-    payload.color = float4(TraceColor(cameraOrigin.xyz, direction, 0), 1.0);
+    payload.color = float4(background.rgb, 1.0);
     RayDesc ray;
     ray.Origin = cameraOrigin.xyz;
     ray.Direction = direction;
@@ -424,7 +567,8 @@ void Intersection()
 void ClosestHit(inout RayPayload payload, HitAttributes attributes)
 {
     // 命中组只负责把世界射线交给场景求交和材质着色逻辑。
-    payload.color = float4(TraceColor(WorldRayOrigin(), WorldRayDirection(), payload.depth), 1.0);
+    payload.color = float4(TraceColor(WorldRayOrigin(), WorldRayDirection(),
+        payload.depth, 1.0), 1.0);
 }
 )";
 
@@ -539,6 +683,7 @@ void ClosestHit(inout RayPayload payload, HitAttributes attributes)
         ReleaseTarget();
         sphere_ = {};
         plane_ = {};
+        rasterConstantBuffers_.clear();
         picker_.Shutdown();
         pipeline_.Reset();
         rootSignature_.Reset();
@@ -602,6 +747,7 @@ void ClosestHit(inout RayPayload payload, HitAttributes attributes)
         // 光栅路径每帧录制新的命令列表，并把离屏颜色复制到 readback。
         allocator_->Reset();
         commandList_->Reset(allocator_.Get(), pipeline_.Get());
+        rasterConstantBuffers_.clear();
 
         if (colorState_ != D3D12_RESOURCE_STATE_RENDER_TARGET)
         {
@@ -758,11 +904,10 @@ void ClosestHit(inout RayPayload payload, HitAttributes attributes)
 
     bool Dx12Renderer::CreatePipeline(std::string& error)
     {
-        // 光栅根签名只使用一组根常量，避免为每个对象创建 descriptor heap。
+        // 光栅根签名使用根 CBV，Pattern 参数较多，放入常量缓冲更清晰。
         D3D12_ROOT_PARAMETER parameter{};
-        parameter.ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
-        parameter.Constants.Num32BitValues = kRootDwordCount;
-        parameter.Constants.ShaderRegister = 0;
+        parameter.ParameterType = D3D12_ROOT_PARAMETER_TYPE_CBV;
+        parameter.Descriptor.ShaderRegister = 0;
         parameter.ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
         const D3D12_ROOT_SIGNATURE_DESC description{
             1, &parameter, 0, nullptr,
@@ -1335,6 +1480,9 @@ void ClosestHit(inout RayPayload payload, HitAttributes attributes)
             const auto inverse = glm::inverse(model);
             const auto normal = glm::transpose(inverse);
             const auto& material = object.Material();
+            const auto& pattern = material.Pattern();
+            const auto& noise = pattern.Noise();
+            const float gradientRepeats = std::abs(object.GetTransform().Scale().x);
             objects.push_back({
                 model,
                 inverse,
@@ -1344,14 +1492,24 @@ void ClosestHit(inout RayPayload payload, HitAttributes attributes)
                     material.Specular(), material.Shininess()),
                 glm::vec4(material.Reflective(), material.Transparency(),
                     material.RefractiveIndex(), 0.0f),
-                glm::vec4(object.Type() == ObjectType::Sphere ? 0.0f : 1.0f)
+                glm::vec4(object.Type() == ObjectType::Sphere ? 0.0f : 1.0f),
+                glm::inverse(pattern.GetTransform().Matrix()),
+                pattern.GetTransform().Matrix(),
+                glm::vec4(pattern.A(), gradientRepeats),
+                glm::vec4(pattern.B(), noise.frequency()),
+                glm::vec4(pattern.Enabled() ? 1.0f : 0.0f,
+                    static_cast<float>(pattern.Type())
+                        + (object.Type() == ObjectType::Plane ? 4.0f : 0.0f),
+                    noise.enabled() ? 1.0f : 0.0f, noise.strength())
             });
         }
         if (objects.empty())
         {
             // DXR 缓冲区不能绑定空 SRV，空场景使用一个不会命中的占位对象。
             objects.push_back({glm::mat4(1.0f), glm::mat4(1.0f), glm::mat4(1.0f),
-                glm::vec4(0.0f), glm::vec4(0.0f), glm::vec4(0.0f), glm::vec4(0.0f)});
+                glm::vec4(0.0f), glm::vec4(0.0f), glm::vec4(0.0f), glm::vec4(0.0f),
+                glm::mat4(1.0f), glm::mat4(1.0f), glm::vec4(0.0f), glm::vec4(0.0f),
+                glm::vec4(0.0f)});
         }
         return CreateBuffer(objects.data(), objects.size() * sizeof(RayObjectGpu),
             rayObjectBuffer_, error);
@@ -1452,6 +1610,7 @@ void ClosestHit(inout RayPayload payload, HitAttributes attributes)
     {
         // 目标尺寸变化或关闭时释放与视口大小相关的资源。
         WaitGpu();
+        rasterConstantBuffers_.clear();
         readback_.Reset();
         depthTarget_.Reset();
         colorTarget_.Reset();
@@ -1472,53 +1631,46 @@ void ClosestHit(inout RayPayload payload, HitAttributes attributes)
                                   const Camera& camera, const glm::mat4& view,
                                   const glm::mat4& projection)
     {
-        // 每个对象只更新根常量和网格视图，静态网格无需重复上传。
+        // 每个对象使用独立的常量缓冲，避免录制多个 Draw 后数据互相覆盖。
         const auto model = Model(object);
         const auto mvp = projection * view * model;
-        constants_.assign(kRootDwordCount, 0);
-        Store(constants_, 0, glm::value_ptr(mvp), sizeof(glm::mat4));
-        Store(constants_, 16, glm::value_ptr(model), sizeof(glm::mat4));
         const auto& pattern = object.Material().Pattern();
-        const bool checkerEnabled = pattern.Enabled()
-            && pattern.Type() == PatternType::Checkers;
-        float flags = object.Id() == scene.SelectedId() ? kSelectedFlag : 0.0f;
-        if (checkerEnabled)
-        {
-            flags += kCheckerFlag;
-        }
-        if (object.Type() == ObjectType::Plane)
-        {
-            flags += kPlaneFlag;
-        }
-
-        // Checker A 放在颜色槽，Checker B 放在三个未使用的 w 分量。
-        const glm::vec4 color(checkerEnabled ? pattern.A() : object.Color(), flags);
         const auto& material = object.Material();
-        const glm::vec4 materialValues(material.Ambient(), material.Diffuse(),
-            material.Specular(), material.Shininess());
-        const glm::vec4 light(scene.Light().Position(), pattern.B().x);
-        const glm::vec4 intensity(scene.Light().Intensity(), pattern.B().y);
-        const glm::vec4 eye(camera.Position(), pattern.B().z);
-        Store(constants_, 32, glm::value_ptr(color), sizeof(glm::vec4));
-        Store(constants_, 36, glm::value_ptr(materialValues), sizeof(glm::vec4));
-        Store(constants_, 40, glm::value_ptr(light), sizeof(glm::vec4));
-        Store(constants_, 44, glm::value_ptr(intensity), sizeof(glm::vec4));
-        Store(constants_, 48, glm::value_ptr(eye), sizeof(glm::vec4));
+        const auto& noise = pattern.Noise();
+        const float gradientRepeats = std::abs(object.GetTransform().Scale().x);
+        RasterConstantsGpu values{
+            mvp,
+            model,
+            glm::vec4(object.Color(), object.Id() == scene.SelectedId() ? 1.0f : 0.0f),
+            glm::vec4(material.Ambient(), material.Diffuse(), material.Specular(),
+                material.Shininess()),
+            glm::vec4(scene.Light().Position(), 1.0f),
+            glm::vec4(scene.Light().Intensity(), 1.0f),
+            glm::vec4(camera.Position(), 1.0f),
+            glm::inverse(pattern.GetTransform().Matrix()),
+            pattern.GetTransform().Matrix(),
+            glm::vec4(pattern.A(), gradientRepeats),
+            glm::vec4(pattern.B(), noise.frequency()),
+            glm::vec4(pattern.Enabled() ? 1.0f : 0.0f,
+                static_cast<float>(pattern.Type())
+                    + (object.Type() == ObjectType::Plane ? 4.0f : 0.0f),
+                noise.enabled() ? 1.0f : 0.0f, noise.strength())
+        };
 
-        // 根常量限制为 64 DWORD，仿射逆矩阵只需传三行。
-        const auto inversePattern = glm::inverse(pattern.GetTransform().Matrix());
-        for (std::size_t row = 0; row < 3; ++row)
+        constexpr std::size_t kConstantBufferSize = 512;
+        std::array<std::uint8_t, kConstantBufferSize> bytes{};
+        std::memcpy(bytes.data(), &values, sizeof(values));
+        Microsoft::WRL::ComPtr<ID3D12Resource> constantBuffer;
+        std::string error;
+        if (!CreateBuffer(bytes.data(), bytes.size(), constantBuffer, error))
         {
-            const auto index = static_cast<int>(row);
-            const glm::vec4 matrixRow(inversePattern[0][index], inversePattern[1][index],
-                inversePattern[2][index], inversePattern[3][index]);
-            Store(constants_, kPatternRowsOffset + row * 4,
-                glm::value_ptr(matrixRow), sizeof(glm::vec4));
+            return;
         }
+        rasterConstantBuffers_.push_back(constantBuffer);
 
         const auto& mesh = object.Type() == ObjectType::Sphere ? sphere_ : plane_;
-        commandList_->SetGraphicsRoot32BitConstants(0, kRootDwordCount,
-            constants_.data(), 0);
+        commandList_->SetGraphicsRootConstantBufferView(0,
+            constantBuffer->GetGPUVirtualAddress());
         commandList_->IASetVertexBuffers(0, 1, &mesh.vertexView);
         commandList_->IASetIndexBuffer(&mesh.indexView);
         commandList_->DrawIndexedInstanced(mesh.indexCount, 1, 0, 0, 0);
