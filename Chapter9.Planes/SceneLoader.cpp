@@ -3,6 +3,7 @@
 #include "../Chapter4.Transformations/Transformations.h"
 #include "../Chapter10.Patterns/Patterns.h"
 
+#include <algorithm>
 #include <cmath>
 #include <fstream>
 #include <memory>
@@ -38,6 +39,9 @@ struct ObjectData
     double reflective = 0.0;
     double transparency = 0.0;
     double refractiveIndex = 1.0;
+    bool pbrEnabled = false;
+    double metallic = 0.0;
+    double roughness = 0.5;
     double planeWidth = 0.0;
     double planeDepth = 0.0;
     bool hasSize = false;
@@ -187,6 +191,22 @@ void applyObject(ObjectData& object, const std::string& key, const std::string& 
     else if (key == "refractiveIndex")
     {
         object.refractiveIndex = scalar("x:" + value);
+    }
+    else if (key == "pbrEnabled")
+    {
+        if (value != "true" && value != "false")
+        {
+            throw std::runtime_error("Expected a PBR boolean");
+        }
+        object.pbrEnabled = value == "true";
+    }
+    else if (key == "metallic")
+    {
+        object.metallic = scalar("x:" + value);
+    }
+    else if (key == "roughness")
+    {
+        object.roughness = scalar("x:" + value);
     }
     else if (key == "size")
     {
@@ -489,6 +509,9 @@ LoadedScene loadScene(const std::filesystem::path& path)
         material.setReflective(data.reflective);
         material.setTransparency(data.transparency);
         material.setRefractiveIndex(data.refractiveIndex);
+        material.setPbrEnabled(data.pbrEnabled);
+        material.setMetallic(std::clamp(data.metallic, 0.0, 1.0));
+        material.setRoughness(std::clamp(data.roughness, 0.04, 1.0));
         if (data.hasPattern)
         {
             material.setPattern(makePattern(data.pattern));

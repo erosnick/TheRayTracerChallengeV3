@@ -14,7 +14,8 @@ namespace scene_editor
     namespace
     {
         // 该结构与 kRayShader 中的 RayObject 保持字段顺序和 16 字节对齐。
-        // 矩阵用于把世界射线变换到物体空间，材质和光学参数直接供 DXR 着色器读取。
+        // 矩阵用于把世界射线变换到物体空间。material 保留 Phong 字段，
+        // pbr 按 enabled/metallic/roughness/保留位布局，二者直接供 DXR 读取。
         struct RayObjectGpu
         {
             glm::mat4 model;
@@ -22,6 +23,7 @@ namespace scene_editor
             glm::mat4 normalModel;
             glm::vec4 color;
             glm::vec4 material;
+            glm::vec4 pbr;
             glm::vec4 optical;
             glm::vec4 typeData;
             glm::mat4 inversePattern;
@@ -32,7 +34,7 @@ namespace scene_editor
         };
 
         // 相机常量与 HLSL CameraData 一一对应。viewport.z 存放可见物体数量，
-        // 其余字段用于生成主射线和计算 Phong 光照。
+        // 其余字段用于生成主射线和计算直接光照。
         struct RayCameraGpu
         {
             glm::vec4 origin;
@@ -51,6 +53,7 @@ namespace scene_editor
             glm::mat4 model;
             glm::vec4 color;
             glm::vec4 material;
+            glm::vec4 pbr;
             glm::vec4 lightPosition;
             glm::vec4 intensity;
             glm::vec4 eye;
@@ -68,6 +71,7 @@ cbuffer RootConstants : register(b0)
     float4x4 uModel;
     float4 uColor;
     float4 uMaterial;
+    float4 uPbr;
     float4 uLightPosition;
     float4 uIntensity;
     float4 uEye;
@@ -217,9 +221,47 @@ float3 PatternColor(float3 objectPosition)
     return fmod(cell, 2.0) == 0.0 ? uPatternA.rgb : uPatternB.rgb;
 }
 
+float3 FresnelSchlick(float viewDotHalf, float3 f0)
+{
+    return f0 + (1.0 - f0) * pow(1.0 - viewDotHalf, 5.0);
+}
+
+float3 PbrColor(float3 baseColor, float3 normal, float3 eye, float3 light)
+{
+    // 光栅路径在像素着色器中计算世界空间直接光，uPbr 按 enabled/metallic/roughness 读取。
+    const float pi = 3.14159265358979323846;
+    const float metallic = saturate(uPbr.y);
+    const float roughness = clamp(uPbr.z, 0.04, 1.0);
+    const float normalDotView = max(dot(normal, eye), 0.0);
+    const float normalDotLight = max(dot(normal, light), 0.0);
+    if (normalDotLight <= 0.0)
+    {
+        return baseColor * uMaterial.x;
+    }
+
+    const float3 halfVector = normalize(eye + light);
+    const float normalDotHalf = max(dot(normal, halfVector), 0.0);
+    const float viewDotHalf = max(dot(eye, halfVector), 0.0);
+    const float3 f0 = lerp(float3(0.04, 0.04, 0.04), baseColor, metallic);
+    const float3 fresnel = FresnelSchlick(viewDotHalf, f0);
+    const float3 diffuseWeight = (1.0 - fresnel) * (1.0 - metallic);
+    const float3 diffuse = diffuseWeight * baseColor / pi;
+    const float alpha = roughness * roughness;
+    const float alphaSquared = alpha * alpha;
+    const float denominator = normalDotHalf * normalDotHalf
+        * (alphaSquared - 1.0) + 1.0;
+    const float distribution = alphaSquared / (pi * denominator * denominator);
+    const float k = (roughness + 1.0) * (roughness + 1.0) / 8.0;
+    const float viewGeometry = normalDotView / (normalDotView * (1.0 - k) + k);
+    const float lightGeometry = normalDotLight / (normalDotLight * (1.0 - k) + k);
+    const float3 specular = fresnel * distribution * viewGeometry * lightGeometry
+        / max(4.0 * normalDotView * normalDotLight, 0.000001);
+    return baseColor * uMaterial.x + (diffuse + specular) * normalDotLight;
+}
+
 float4 PSMain(VertexOutput input) : SV_TARGET
 {
-    // DX12 光栅后端复用编辑器的 Phong 材质参数，并在输出前做一次伽马校正。
+    // DX12 光栅后端复用编辑器材质参数，并在输出前做一次伽马校正。
     float3 normal = normalize(input.normal);
     float3 eye = normalize(uEye.xyz - input.worldPosition);
     normal = dot(normal, eye) < 0.0 ? -normal : normal;
@@ -230,8 +272,10 @@ float4 PSMain(VertexOutput input) : SV_TARGET
     const bool patternEnabled = uPatternData.x > 0.5;
     const bool selected = uColor.w > 0.5;
     const float3 baseColor = patternEnabled ? PatternColor(input.objectPosition) : uColor.rgb;
-    float3 color = baseColor * (uMaterial.x + uMaterial.y * diffuse);
-    if (diffuse > 0.0)
+    float3 color = uPbr.x > 0.5
+        ? PbrColor(baseColor, normal, eye, light)
+        : baseColor * (uMaterial.x + uMaterial.y * diffuse);
+    if (uPbr.x <= 0.5 && diffuse > 0.0)
     {
         color += uMaterial.z * specular;
     }
@@ -260,6 +304,7 @@ struct RayObject
     float4x4 normalModel;
     float4 color;
     float4 material;
+    float4 pbr;
     float4 optical;
     float4 typeData;
     float4x4 inversePattern;
@@ -511,6 +556,46 @@ float3 PatternColor(RayObject object, float3 worldPosition)
     return fmod(cell, 2.0) == 0.0 ? object.patternA.rgb : object.patternB.rgb;
 }
 
+float3 FresnelSchlick(float viewDotHalf, float3 f0)
+{
+    return f0 + (1.0 - f0) * pow(1.0 - viewDotHalf, 5.0);
+}
+
+float3 PbrColor(RayObject object, float3 baseColor, float3 normal, float3 eye,
+    float3 light, float visibility)
+{
+    // DXR 手动求交后的命中数据仍在世界空间，visibility 由同一对象遍历得到。
+    const float pi = 3.14159265358979323846;
+    const float metallic = saturate(object.pbr.y);
+    const float roughness = clamp(object.pbr.z, 0.04, 1.0);
+    const float normalDotView = max(dot(normal, eye), 0.0);
+    const float normalDotLight = max(dot(normal, light), 0.0);
+    float3 result = baseColor * object.material.x;
+    if (normalDotLight <= 0.0 || visibility <= 0.0)
+    {
+        return result;
+    }
+
+    const float3 halfVector = normalize(eye + light);
+    const float normalDotHalf = max(dot(normal, halfVector), 0.0);
+    const float viewDotHalf = max(dot(eye, halfVector), 0.0);
+    const float3 f0 = lerp(float3(0.04, 0.04, 0.04), baseColor, metallic);
+    const float3 fresnel = FresnelSchlick(viewDotHalf, f0);
+    const float3 diffuseWeight = (1.0 - fresnel) * (1.0 - metallic);
+    const float3 diffuse = diffuseWeight * baseColor / pi;
+    const float alpha = roughness * roughness;
+    const float alphaSquared = alpha * alpha;
+    const float denominator = normalDotHalf * normalDotHalf
+        * (alphaSquared - 1.0) + 1.0;
+    const float distribution = alphaSquared / (pi * denominator * denominator);
+    const float k = (roughness + 1.0) * (roughness + 1.0) / 8.0;
+    const float viewGeometry = normalDotView / (normalDotView * (1.0 - k) + k);
+    const float lightGeometry = normalDotLight / (normalDotLight * (1.0 - k) + k);
+    const float3 specular = fresnel * distribution * viewGeometry * lightGeometry
+        / max(4.0 * normalDotView * normalDotLight, 0.000001);
+    return result + (diffuse + specular) * normalDotLight * visibility;
+}
+
 float3 TraceSurface(float3 origin, float3 direction)
 {
     // 计算一次直接光照。阴影通过同一套对象求交实现硬阴影。
@@ -534,14 +619,23 @@ float3 TraceSurface(float3 origin, float3 direction)
     const bool patternEnabled = object.patternData.x > 0.5;
     const float3 baseColor = patternEnabled
         ? PatternColor(object, hitPoint) : object.color.rgb;
+    const float visibility = Blocked(hitPoint + normal * 0.001,
+        lightDirection, lightDistance) ? 0.0 : 1.0;
     float3 color = baseColor * (object.material.x + object.material.y * diffuse);
-    if (diffuse > 0.0)
+    if (object.pbr.x > 0.5)
     {
-        color += object.material.z * specular;
+        color = PbrColor(object, baseColor, normal, eye, lightDirection, visibility);
     }
-    if (Blocked(hitPoint + normal * 0.001, lightDirection, lightDistance))
+    else
     {
-        color = baseColor * object.material.x;
+        if (diffuse > 0.0)
+        {
+            color += object.material.z * specular;
+        }
+        if (visibility <= 0.0)
+        {
+            color = baseColor * object.material.x;
+        }
     }
     color *= lightIntensity.rgb;
     return color;
@@ -1624,6 +1718,8 @@ void ClosestHit(inout RayPayload payload, HitAttributes attributes)
                 glm::vec4(object.Color(), 1.0f),
                 glm::vec4(material.Ambient(), material.Diffuse(),
                     material.Specular(), material.Shininess()),
+                glm::vec4(material.PbrEnabled() ? 1.0f : 0.0f, material.Metallic(),
+                    material.Roughness(), 0.0f),
                 glm::vec4(material.Reflective(), material.Transparency(),
                     material.RefractiveIndex(), 0.0f),
                 glm::vec4(object.Type() == ObjectType::Sphere ? 0.0f : 1.0f),
@@ -1642,6 +1738,7 @@ void ClosestHit(inout RayPayload payload, HitAttributes attributes)
             // DXR 缓冲区不能绑定空 SRV，空场景使用一个不会命中的占位对象。
             objects.push_back({glm::mat4(1.0f), glm::mat4(1.0f), glm::mat4(1.0f),
                 glm::vec4(0.0f), glm::vec4(0.0f), glm::vec4(0.0f), glm::vec4(0.0f),
+                glm::vec4(0.0f),
                 glm::mat4(1.0f), glm::mat4(1.0f), glm::vec4(0.0f), glm::vec4(0.0f),
                 glm::vec4(0.0f)});
         }
@@ -1778,6 +1875,8 @@ void ClosestHit(inout RayPayload payload, HitAttributes attributes)
             glm::vec4(object.Color(), object.Id() == scene.SelectedId() ? 1.0f : 0.0f),
             glm::vec4(material.Ambient(), material.Diffuse(), material.Specular(),
                 material.Shininess()),
+            glm::vec4(material.PbrEnabled() ? 1.0f : 0.0f, material.Metallic(),
+                material.Roughness(), 0.0f),
             glm::vec4(scene.Light().Position(), 1.0f),
             glm::vec4(scene.Light().Intensity(), 1.0f),
             glm::vec4(camera.Position(), 1.0f),

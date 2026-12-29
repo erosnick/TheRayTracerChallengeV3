@@ -31,6 +31,31 @@ SCENARIO("The default material")
     CHECK(material.diffuse() == 0.9);
     CHECK(material.specular() == 0.9);
     CHECK(material.shininess() == 200.0);
+    CHECK(!material.pbrEnabled());
+    CHECK(material.metallic() == 0.0);
+    CHECK(material.roughness() == 0.5);
+}
+
+SCENARIO("PBR lighting uses metallic and roughness")
+{
+    Material phong;
+    Material pbr = phong;
+    pbr.setPbrEnabled(true);
+    pbr.setColor(Color(0.8, 0.1, 0.02));
+    pbr.setMetallic(0.85);
+    pbr.setRoughness(0.25);
+
+    const PointLight light(point(0, 0, -10), Color(1, 1, 1));
+    const Tuple position = point(0, 0, 0);
+    const Tuple eye = vector(0, 0, -1);
+    const Tuple normal = vector(0, 0, -1);
+    const Color phongResult = lighting(phong, light, position, eye, normal);
+    const Color pbrResult = lighting(pbr, light, position, eye, normal);
+
+    CHECK(!(pbrResult == phongResult));
+    CHECK(pbrResult.red() >= 0.0);
+    CHECK(pbrResult.green() >= 0.0);
+    CHECK(pbrResult.blue() >= 0.0);
 }
 
 SCENARIO("Reflectivity for the default material")

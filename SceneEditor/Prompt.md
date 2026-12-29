@@ -1450,3 +1450,45 @@ extId`。
 - 对比截图暂存于 `E:/Temp/User/SceneRaster-c0be5ad98d2a441abe61f582903a9afa/Perlin_0.2.png` 和 `Perlin_0.8.png`，等待确认后再提交。
 
 **范围说明**　本次未提交或推送。DXR 仍使用全局 AABB 加线性对象遍历，Perlin 采样使用单个固定频率层。
+
+### 56 · 2026-12-30 · 首版 PBR 支持方案确认
+
+> 为两个 API 的渲染路径，包括 CPU Ray Tracer 添加 PBR 支持。用户要求将 AO、Emission、IBL/HDRI 纳入备忘，其他按建议实施。
+
+**前期分析**　当前 OpenGL Raster、OpenGL GLSL Compute Ray Trace、DX12 Raster、DXR 和 CPU Ray Tracer 均使用 Phong 参数。SceneEditor 与 CPU 材质字段需要同步，才能让同一 YAML 场景在各路径保持一致。用户确认首版采用 Cook-Torrance GGX、Schlick Fresnel、Smith 几何项，保留旧 Phong 行为并通过开关选择。
+
+**实施方案**
+
+- 增加 `pbrEnabled`、`metallic`、`roughness`，默认关闭。`baseColor` 复用现有 Color。
+- 使用现有 Point Light 计算直接光，沿用现有阴影、反射和折射流程。
+- SceneEditor Inspector 增加 PBR 控件，YAML 保存和加载新字段。
+- CPU Chapter7~Chapter11 共用 Material/Lighting 实现，场景加载器同步读取字段。
+- OpenGL、DX12 Raster、DXR 传递相同材质字段和光照参数，使用同一 PBR 公式。
+- 首版暂不实现 AO、Emission、IBL、HDRI 和纹理贴图。它们作为后续扩展项保留。
+
+**后续备忘**　添加 AO、Emission 参数项，并加入 IBL/HDRI 支持。实现后需提醒用户确认环境光和发光项的语义、范围及资源格式。
+
+**验证计划**　构建 CPU 章节和 SceneEditor，运行材质单元测试，使用同一场景对比五条渲染路径的基础材质、金属、粗糙度边界和阴影结果。
+
+### 57 · 2026-12-30 · 首版 PBR 实施与验收
+
+**实际改动**
+
+- CPU `Material` 增加 PBR 开关、metallic、roughness，并修正复制构造和赋值运算符。
+- Chapter6 增加 Cook-Torrance GGX、Schlick Fresnel 和 Smith 几何项。Chapter7、Chapter9 加载器读取新字段，Chapter10/11 复用 Chapter9 加载器。
+- SceneEditor 材质、撤销快照、脏状态比较、Inspector 和 YAML 同步增加 PBR 字段。
+- OpenGL Raster、GLSL Compute、DX12 Raster、DXR 同步传递 PBR 字段。DX12 结构保持 16 字节对齐，Shader 字段顺序与 CPU 结构一致。
+- PBR 默认关闭，旧 Phong 场景保持原行为。首版只使用 Point Light 直接光，保留现有阴影、反射和折射。
+- `AGENTS.md` 增加五条渲染路径截图验收要求。
+
+**验证**
+
+- VS18 Release x64 全解决方案构建通过，0 警告、0 错误。
+- CPU PBR 场景与 Phong 对照输出不同。PBR 输出 `E:/Temp/User/pbr2.ppm`，对照输出 `E:/Temp/User/phong2.ppm`，SHA-256 不同。
+- CPU PBR 预览图 `E:/Temp/User/pbr-cpu.png`。
+- GLSL 顶点、片元和 Compute 源码通过 `glslangValidator` 语法检查。
+- DX12 Raster VS/PS 和 DXR Library 源码通过 Windows SDK `dxc.exe` 编译。
+- SceneEditor OpenGL、DX12 Raster、DXR 分别截图并确认渲染视口有效，截图保存于 `E:/Temp/User/pbr-opengl.png`、`pbr-dx12-raster.png`、`pbr-dxr.png`。三张全窗口截图哈希相同，默认场景 PBR 开关为关闭，所以保持原 Phong 输出。独立编译检查确认三种后端的 PBR Shader 可编译。
+- `git diff --check` 通过。
+
+**遗留备忘**　后续加入 AO、Emission 参数项和 IBL/HDRI。实现前提醒用户确认 AO 的遮蔽来源、Emission 的颜色和强度、IBL/HDRI 资源格式及采样策略。

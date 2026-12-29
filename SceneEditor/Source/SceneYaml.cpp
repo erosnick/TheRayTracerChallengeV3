@@ -1,5 +1,6 @@
 #include "SceneYaml.h"
 
+#include <algorithm>
 #include <cmath>
 #include <fstream>
 #include <stdexcept>
@@ -107,6 +108,9 @@ namespace scene_editor
             node["reflective"] = material.Reflective();
             node["transparency"] = material.Transparency();
             node["refractiveIndex"] = material.RefractiveIndex();
+            node["pbrEnabled"] = material.PbrEnabled();
+            node["metallic"] = material.Metallic();
+            node["roughness"] = material.Roughness();
 
             const auto& pattern = material.Pattern();
             if (pattern.Enabled())
@@ -299,6 +303,11 @@ namespace scene_editor
             Read(values["reflective"], material.Reflective());
             Read(values["transparency"], material.Transparency());
             Read(values["refractiveIndex"], material.RefractiveIndex());
+            material.PbrEnabled() = values["pbrEnabled"].as<bool>(false);
+            Read(values["metallic"], material.Metallic());
+            Read(values["roughness"], material.Roughness());
+            material.Metallic() = std::clamp(material.Metallic(), 0.0f, 1.0f);
+            material.Roughness() = std::clamp(material.Roughness(), 0.04f, 1.0f);
             ReadPattern(node["pattern"] ? node["pattern"] : values["pattern"], material.Pattern());
         }
 

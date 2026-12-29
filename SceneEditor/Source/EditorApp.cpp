@@ -845,6 +845,15 @@ namespace scene_editor
         ImGui::DragFloat("Diffuse", &material.Diffuse(), kFineStep, 0, 1, "%.2f", kClamp);
         ImGui::DragFloat("Specular", &material.Specular(), kFineStep, 0, 1, "%.2f", kClamp);
         ImGui::DragFloat("Shininess", &material.Shininess(), 1, 0, 1000, "%.1f", kClamp);
+        ImGui::Checkbox("PBR", &material.PbrEnabled());
+        TrackItem(before);
+        if (material.PbrEnabled())
+        {
+            ImGui::DragFloat("Metallic", &material.Metallic(), kFineStep, 0, 1, "%.2f", kClamp);
+            TrackItem(before);
+            ImGui::DragFloat("Roughness", &material.Roughness(), kFineStep, 0.04f, 1, "%.2f", kClamp);
+            TrackItem(before);
+        }
 
         if (ImGui::CollapsingHeader("Pattern"))
         {
