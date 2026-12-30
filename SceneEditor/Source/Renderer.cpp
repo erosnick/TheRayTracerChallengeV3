@@ -1,4 +1,5 @@
 #include "Renderer.h"
+#include "ShaderFiles.h"
 
 #include <algorithm>
 #include <cstddef>
@@ -6,6 +7,10 @@
 #include <limits>
 #include <vector>
 
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <Windows.h>
 #include <glm/gtc/matrix_inverse.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 
@@ -23,269 +28,7 @@ namespace scene_editor
         constexpr int kCubeFaceCount = 6;
         constexpr float kCubeFieldOfView = 90.0f;
 
-        constexpr char kVertexShader[] = R"(
-#version 450 core
-layout(location = 0) in vec3 aPosition;
-layout(location = 1) in vec3 aNormal;
-uniform mat4 uModel;
-uniform mat4 uView;
-uniform mat4 uProjection;
-out vec3 vNormal;
-out vec3 vWorldPosition;
-void main()
-{
-    vec4 worldPosition = uModel * vec4(aPosition, 1.0);
-    vWorldPosition = worldPosition.xyz;
-    vNormal = mat3(transpose(inverse(uModel))) * aNormal;
-    gl_Position = uProjection * uView * worldPosition;
-}
-)";
 
-        constexpr char kFragmentShader[] = R"(
-#version 450 core
-in vec3 vNormal;
-in vec3 vWorldPosition;
-uniform mat4 uInverseModel;
-uniform mat4 uInversePattern;
-uniform bool uPlane;
-uniform int uPatternType;
-uniform vec3 uPatternA;
-uniform vec3 uPatternB;
-uniform float uGradientOffset;
-uniform float uGradientRepeats;
-uniform mat4 uGradientTransform;
-uniform vec4 uPerlin;
-uniform vec3 uColor;
-uniform bool uSelected;
-uniform bool uGrid;
-uniform vec3 uLight;
-uniform vec3 uIntensity;
-uniform vec3 uEye;
-uniform vec4 uMaterial;
-uniform vec4 uPbr;
-uniform mat4 uReflectionViewProjection;
-uniform sampler2D uReflectionTexture;
-uniform bool uReflectionEnabled;
-uniform bool uReflectionPass;
-uniform float uReflective;
-uniform vec4 uClipPlane;
-uniform bool uClipEnabled;
-uniform samplerCube uCubeReflectionTexture;
-uniform bool uCubeReflectionEnabled;
-out vec4 outColor;
-
-float perlinFade(float t)
-{
-    return t * t * t * (t * (t * 6.0 - 15.0) + 10.0);
-}
-const int p[256] = int[256](151,160,137,91,90,15,131,13,201,95,96,53,194,233,7,225,
-        140,36,103,30,69,142,8,99,37,240,21,10,23,190,6,148,247,120,234,75,0,26,197,
-        62,94,252,219,203,117,35,11,32,57,177,33,88,237,149,56,87,174,20,125,136,171,
-        168,68,175,74,165,71,134,139,48,27,166,77,146,158,231,83,111,229,122,60,211,
-        133,230,220,105,92,41,55,46,245,40,244,102,143,54,65,25,63,161,1,216,80,73,
-        209,76,132,187,208,89,18,169,200,196,135,130,116,188,159,86,164,100,109,198,
-        173,186,3,64,52,217,226,250,124,123,5,202,38,147,118,126,255,82,85,212,207,
-        206,59,227,47,16,58,17,182,189,28,42,223,183,170,213,119,248,152,2,44,154,
-        163,70,221,153,101,155,167,43,172,9,129,22,39,253,19,98,108,110,79,113,224,
-        232,178,185,112,104,218,246,97,228,251,34,242,193,238,210,144,12,191,179,
-        162,241,81,51,145,235,249,14,239,107,49,192,214,31,181,199,106,157,184,84,
-        204,176,115,121,50,45,127,4,150,254,138,236,205,93,222,114,67,29,24,72,243,
-        141,128,195,78,66,215,61,156,180);
-int perlinPerm(int i)
-{
-    return p[(i % 256 + 256) % 256];
-}
-float perlinGradient(int h, vec3 d)
-{
-    int n = h & 15;
-    float u = n < 8 ? d.x : d.y;
-    float v = n < 4 ? d.y : (n == 12 || n == 14 ? d.x : d.z);
-    return ((n & 1) != 0 ? -u : u) + ((n & 2) != 0 ? -v : v);
-}
-float perlinNoise(vec3 p)
-{
-    ivec3 cell = ivec3(floor(p));
-    vec3 d = fract(p);
-    vec3 f = vec3(perlinFade(d.x), perlinFade(d.y), perlinFade(d.z));
-    float value[2][2][2];
-    for (int z = 0; z < 2; ++z)
-    {
-        for (int y = 0; y < 2; ++y)
-        {
-            for (int x = 0; x < 2; ++x)
-            {
-                int h = perlinPerm(perlinPerm(perlinPerm(cell.x + x) + cell.y + y) + cell.z + z);
-                value[x][y][z] = perlinGradient(h, d - vec3(x, y, z));
-            }
-        }
-    }
-    float x00 = mix(value[0][0][0], value[1][0][0], f.x);
-    float x10 = mix(value[0][1][0], value[1][1][0], f.x);
-    float x01 = mix(value[0][0][1], value[1][0][1], f.x);
-    float x11 = mix(value[0][1][1], value[1][1][1], f.x);
-    return mix(mix(x00, x10, f.y), mix(x01, x11, f.y), f.z);
-}
-vec3 perlinPoint(vec3 point)
-{
-    if (uPerlin.x < 0.5 || uPerlin.y == 0.0)
-    {
-        return point;
-    }
-    vec3 samplePoint = point * uPerlin.z;
-    return point + vec3(perlinNoise(samplePoint),
-        perlinNoise(samplePoint + vec3(0.0, 0.0, 151.0)),
-        perlinNoise(samplePoint + vec3(0.0, 0.0, 160.0))) * uPerlin.y;
-}
-
-vec3 patternColor()
-{
-    vec3 objectPoint = (uInverseModel * vec4(vWorldPosition, 1.0)).xyz;
-    if (uPlane)
-    {
-        objectPoint.y = 0.0;
-    }
-    vec3 point = (uInversePattern * vec4(objectPoint, 1.0)).xyz;
-    if (uPlane)
-    {
-        point.y = 0.0;
-    }
-    point = perlinPoint(point);
-    if (uPatternType == 1)
-    {
-        return mod(floor(point.x), 2.0) == 0.0 ? uPatternA : uPatternB;
-    }
-    if (uPatternType == 2)
-    {
-        vec4 gradientPoint = uGradientTransform
-            * vec4(objectPoint + vec3(uGradientOffset, 0.0, 0.0), 1.0);
-        gradientPoint.xyz = perlinPoint(gradientPoint.xyz);
-        return mix(uPatternA, uPatternB, fract(gradientPoint.x * uGradientRepeats));
-    }
-    if (uPatternType == 3)
-    {
-        float radius = length(point.xz);
-        return mod(floor(radius), 2.0) == 0.0 ? uPatternA : uPatternB;
-    }
-
-    float cell = floor(point.x) + floor(point.y) + floor(point.z);
-    return mod(cell, 2.0) == 0.0 ? uPatternA : uPatternB;
-}
-
-vec3 gridColor()
-{
-    vec2 p = vWorldPosition.xz;
-    vec2 pixel = max(fwidth(p), vec2(0.0001));
-    vec2 edge = abs(fract(p + 0.5) - 0.5) / pixel;
-    float line = 1.0 - smoothstep(0.0, 1.0, min(edge.x, edge.y));
-    vec3 grid = vec3(0.24, 0.29, 0.35) * line;
-    grid = mix(grid, vec3(0.65, 0.26, 0.24), 1.0 - smoothstep(0.0, 1.4, abs(p.y) / pixel.y));
-    grid = mix(grid, vec3(0.23, 0.43, 0.78), 1.0 - smoothstep(0.0, 1.4, abs(p.x) / pixel.x));
-    float fade = 1.0 - smoothstep(4.0, 28.0, distance(uEye, vWorldPosition));
-    return mix(uColor, grid, line * fade * 0.58);
-}
-
-vec3 fresnelSchlick(float viewDotHalf, vec3 f0)
-{
-    return f0 + (vec3(1.0) - f0) * pow(1.0 - viewDotHalf, 5.0);
-}
-
-vec3 pbrColor(vec3 baseColor, vec3 normal, vec3 eye, vec3 light)
-{
-    const float pi = 3.14159265358979323846;
-    const float metallic = clamp(uPbr.y, 0.0, 1.0);
-    const float roughness = clamp(uPbr.z, 0.04, 1.0);
-    const float normalDotView = max(dot(normal, eye), 0.0);
-    const float normalDotLight = max(dot(normal, light), 0.0);
-    if (normalDotLight <= 0.0)
-    {
-        return baseColor * uMaterial.x;
-    }
-
-    const vec3 halfVector = normalize(eye + light);
-    const float normalDotHalf = max(dot(normal, halfVector), 0.0);
-    const float viewDotHalf = max(dot(eye, halfVector), 0.0);
-    const vec3 f0 = mix(vec3(0.04), baseColor, metallic);
-    const vec3 fresnel = fresnelSchlick(viewDotHalf, f0);
-    const vec3 diffuseWeight = (vec3(1.0) - fresnel) * (1.0 - metallic);
-    const vec3 diffuse = diffuseWeight * baseColor / pi;
-    const float alpha = roughness * roughness;
-    const float alphaSquared = alpha * alpha;
-    const float denominator = normalDotHalf * normalDotHalf
-        * (alphaSquared - 1.0) + 1.0;
-    const float distribution = alphaSquared / (pi * denominator * denominator);
-    const float k = (roughness + 1.0) * (roughness + 1.0) / 8.0;
-    const float viewGeometry = normalDotView / (normalDotView * (1.0 - k) + k);
-    const float lightGeometry = normalDotLight / (normalDotLight * (1.0 - k) + k);
-    const vec3 specular = fresnel * distribution * viewGeometry * lightGeometry
-        / max(4.0 * normalDotView * normalDotLight, 0.000001);
-    return (diffuse + specular) * normalDotLight + baseColor * uMaterial.x;
-}
-
-void main()
-{
-    if (uClipEnabled && dot(uClipPlane, vec4(vWorldPosition, 1.0)) < -0.001)
-    {
-        discard;
-    }
-
-    if (uGrid)
-    {
-        outColor = vec4(gridColor(), 1.0);
-        return;
-    }
-
-    vec3 eye = normalize(uEye - vWorldPosition);
-    vec3 normal = normalize(vNormal);
-    normal = faceforward(normal, -eye, normal);
-    vec3 light = normalize(uLight - vWorldPosition);
-    float diffuse = max(dot(normal, light), 0.0);
-    float specular = max(dot(reflect(-light, normal), eye), 0.0);
-    vec3 baseColor = uPatternType == 0 ? uColor : patternColor();
-    vec3 color = uPbr.x > 0.5
-        ? pbrColor(baseColor, normal, eye, light)
-        : baseColor * (uMaterial.x + uMaterial.y * diffuse);
-    if (uPbr.x <= 0.5 && diffuse > 0.0)
-    {
-        color += vec3(uMaterial.z * pow(specular, max(uMaterial.w, 0.001)));
-    }
-
-    // 反射纹理已包含场景光照，仅对局部光照乘灯光强度。
-    color *= uIntensity;
-
-    if (uReflectionEnabled)
-    {
-        vec4 reflectionPosition = uReflectionViewProjection * vec4(vWorldPosition, 1.0);
-        if (reflectionPosition.w > 0.0)
-        {
-            vec2 reflectionUv = reflectionPosition.xy / reflectionPosition.w * 0.5 + 0.5;
-            if (all(greaterThanEqual(reflectionUv, vec2(0.0)))
-                && all(lessThanEqual(reflectionUv, vec2(1.0))))
-            {
-                color = mix(color, texture(uReflectionTexture, reflectionUv).rgb,
-                    clamp(uReflective, 0.0, 1.0));
-            }
-        }
-    }
-
-    if (uCubeReflectionEnabled)
-    {
-        vec3 reflectionDirection = reflect(-eye, normal);
-        color = mix(color, texture(uCubeReflectionTexture, reflectionDirection).rgb,
-            clamp(uReflective, 0.0, 1.0));
-    }
-
-    if (!uReflectionPass)
-    {
-        color = pow(clamp(color, 0.0, 1.0), vec3(1.0 / 2.2));
-    }
-    if (uSelected)
-    {
-        float rim = 1.0 - smoothstep(0.0, 0.32, dot(eye, normal));
-        color = mix(color, vec3(1.0, 0.69, 0.15), 0.27 + rim * 0.73);
-    }
-    outColor = vec4(color, 1.0);
-}
-)";
 
         glm::mat4 Model(const SceneObject& object)
         {
@@ -348,6 +91,18 @@ void main()
 
     void Renderer::Render(const Scene& scene, const Camera& camera)
     {
+#if defined(_DEBUG)
+        if (shader_files::Changed(L"OpenGL/Raster.vert", vertexStamp_)
+            || shader_files::Changed(L"OpenGL/Raster.frag", fragmentStamp_))
+        {
+            std::string error;
+            if (!CreateShader(error))
+            {
+                OutputDebugStringA(("OpenGL Shader reload failed: " + error + "\n").c_str());
+            }
+        }
+#endif
+
         // 新建场景或删除对象后释放旧网格，避免复用场景内 ID。
         for (auto it = objectMeshes_.begin(); it != objectMeshes_.end();)
         {
@@ -797,62 +552,82 @@ void main()
 
     bool Renderer::CreateShader(std::string& error)
     {
+        std::string vertexSource;
+        std::string fragmentSource;
+        auto vertexStamp = vertexStamp_;
+        auto fragmentStamp = fragmentStamp_;
+        if (!shader_files::Read(L"OpenGL/Raster.vert", vertexSource, vertexStamp, error)
+            || !shader_files::Read(L"OpenGL/Raster.frag", fragmentSource, fragmentStamp, error))
+        {
+            return false;
+        }
+
         const GLuint vertexShader = glCreateShader(GL_VERTEX_SHADER);
         const GLuint fragmentShader = glCreateShader(GL_FRAGMENT_SHADER);
-        if (!Compile(vertexShader, kVertexShader, error) || !Compile(fragmentShader, kFragmentShader, error))
+        if (!Compile(vertexShader, vertexSource, error)
+            || !Compile(fragmentShader, fragmentSource, error))
         {
             glDeleteShader(vertexShader);
             glDeleteShader(fragmentShader);
             return false;
         }
 
-        program_ = glCreateProgram();
-        glAttachShader(program_, vertexShader);
-        glAttachShader(program_, fragmentShader);
-        glLinkProgram(program_);
+        const GLuint candidate = glCreateProgram();
+        glAttachShader(candidate, vertexShader);
+        glAttachShader(candidate, fragmentShader);
+        glLinkProgram(candidate);
         glDeleteShader(vertexShader);
         glDeleteShader(fragmentShader);
 
         GLint linked = GL_FALSE;
-        glGetProgramiv(program_, GL_LINK_STATUS, &linked);
+        glGetProgramiv(candidate, GL_LINK_STATUS, &linked);
         if (linked == GL_FALSE)
         {
             char log[1024]{};
-            glGetProgramInfoLog(program_, sizeof(log), nullptr, log);
+            glGetProgramInfoLog(candidate, sizeof(log), nullptr, log);
             error = log;
+            glDeleteProgram(candidate);
             return false;
         }
 
-        modelLocation_ = glGetUniformLocation(program_, "uModel");
-        viewLocation_ = glGetUniformLocation(program_, "uView");
-        projectionLocation_ = glGetUniformLocation(program_, "uProjection");
-        colorLocation_ = glGetUniformLocation(program_, "uColor");
-        inverseModelLocation_ = glGetUniformLocation(program_, "uInverseModel");
-        inversePatternLocation_ = glGetUniformLocation(program_, "uInversePattern");
-        planeLocation_ = glGetUniformLocation(program_, "uPlane");
-        patternTypeLocation_ = glGetUniformLocation(program_, "uPatternType");
-        patternALocation_ = glGetUniformLocation(program_, "uPatternA");
-        patternBLocation_ = glGetUniformLocation(program_, "uPatternB");
-        gradientOffsetLocation_ = glGetUniformLocation(program_, "uGradientOffset");
-        gradientRepeatsLocation_ = glGetUniformLocation(program_, "uGradientRepeats");
-        gradientTransformLocation_ = glGetUniformLocation(program_, "uGradientTransform");
-        perlinLocation_ = glGetUniformLocation(program_, "uPerlin");
-        selectedLocation_ = glGetUniformLocation(program_, "uSelected");
-        lightLocation_ = glGetUniformLocation(program_, "uLight");
-        intensityLocation_ = glGetUniformLocation(program_, "uIntensity");
-        eyeLocation_ = glGetUniformLocation(program_, "uEye");
-        materialLocation_ = glGetUniformLocation(program_, "uMaterial");
-        pbrLocation_ = glGetUniformLocation(program_, "uPbr");
-        gridLocation_ = glGetUniformLocation(program_, "uGrid");
-        reflectionViewProjectionLocation_ = glGetUniformLocation(program_, "uReflectionViewProjection");
-        reflectionEnabledLocation_ = glGetUniformLocation(program_, "uReflectionEnabled");
-        reflectionPassLocation_ = glGetUniformLocation(program_, "uReflectionPass");
-        reflectionTextureLocation_ = glGetUniformLocation(program_, "uReflectionTexture");
-        reflectiveLocation_ = glGetUniformLocation(program_, "uReflective");
-        clipPlaneLocation_ = glGetUniformLocation(program_, "uClipPlane");
-        clipEnabledLocation_ = glGetUniformLocation(program_, "uClipEnabled");
-        cubeReflectionEnabledLocation_ = glGetUniformLocation(program_, "uCubeReflectionEnabled");
-        cubeReflectionTextureLocation_ = glGetUniformLocation(program_, "uCubeReflectionTexture");
+        modelLocation_ = glGetUniformLocation(candidate, "uModel");
+        viewLocation_ = glGetUniformLocation(candidate, "uView");
+        projectionLocation_ = glGetUniformLocation(candidate, "uProjection");
+        colorLocation_ = glGetUniformLocation(candidate, "uColor");
+        inverseModelLocation_ = glGetUniformLocation(candidate, "uInverseModel");
+        inversePatternLocation_ = glGetUniformLocation(candidate, "uInversePattern");
+        planeLocation_ = glGetUniformLocation(candidate, "uPlane");
+        patternTypeLocation_ = glGetUniformLocation(candidate, "uPatternType");
+        patternALocation_ = glGetUniformLocation(candidate, "uPatternA");
+        patternBLocation_ = glGetUniformLocation(candidate, "uPatternB");
+        gradientOffsetLocation_ = glGetUniformLocation(candidate, "uGradientOffset");
+        gradientRepeatsLocation_ = glGetUniformLocation(candidate, "uGradientRepeats");
+        gradientTransformLocation_ = glGetUniformLocation(candidate, "uGradientTransform");
+        perlinLocation_ = glGetUniformLocation(candidate, "uPerlin");
+        selectedLocation_ = glGetUniformLocation(candidate, "uSelected");
+        lightLocation_ = glGetUniformLocation(candidate, "uLight");
+        intensityLocation_ = glGetUniformLocation(candidate, "uIntensity");
+        eyeLocation_ = glGetUniformLocation(candidate, "uEye");
+        materialLocation_ = glGetUniformLocation(candidate, "uMaterial");
+        pbrLocation_ = glGetUniformLocation(candidate, "uPbr");
+        gridLocation_ = glGetUniformLocation(candidate, "uGrid");
+        reflectionViewProjectionLocation_ = glGetUniformLocation(candidate, "uReflectionViewProjection");
+        reflectionEnabledLocation_ = glGetUniformLocation(candidate, "uReflectionEnabled");
+        reflectionPassLocation_ = glGetUniformLocation(candidate, "uReflectionPass");
+        reflectionTextureLocation_ = glGetUniformLocation(candidate, "uReflectionTexture");
+        reflectiveLocation_ = glGetUniformLocation(candidate, "uReflective");
+        clipPlaneLocation_ = glGetUniformLocation(candidate, "uClipPlane");
+        clipEnabledLocation_ = glGetUniformLocation(candidate, "uClipEnabled");
+        cubeReflectionEnabledLocation_ = glGetUniformLocation(candidate, "uCubeReflectionEnabled");
+        cubeReflectionTextureLocation_ = glGetUniformLocation(candidate, "uCubeReflectionTexture");
+        const GLuint previous = program_;
+        program_ = candidate;
+        vertexStamp_ = vertexStamp;
+        fragmentStamp_ = fragmentStamp;
+        if (previous != 0)
+        {
+            glDeleteProgram(previous);
+        }
         return true;
     }
 
@@ -1072,9 +847,10 @@ void main()
         return true;
     }
 
-    bool Renderer::Compile(GLuint shader, const char* source, std::string& error)
+    bool Renderer::Compile(GLuint shader, const std::string& source, std::string& error)
     {
-        glShaderSource(shader, 1, &source, nullptr);
+        const GLchar* text = source.c_str();
+        glShaderSource(shader, 1, &text, nullptr);
         glCompileShader(shader);
         GLint compiled = GL_FALSE;
         glGetShaderiv(shader, GL_COMPILE_STATUS, &compiled);

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <filesystem>
 #include <string>
 #include <unordered_map>
 
@@ -44,13 +45,15 @@ namespace scene_editor
         bool CreateMeshes();
         bool CreateObjectMesh(const SceneObject& object, Mesh& mesh);
         bool CreateFramebuffer(int width, int height, std::string& error);
-        bool Compile(GLuint shader, const char* source, std::string& error);
+        bool Compile(GLuint shader, const std::string& source, std::string& error);
         void DeleteFramebuffer();
         void DeleteReflectionFbo();
         void DeleteCubeReflectionFbo();
         void DeleteMesh(Mesh& mesh);
 
         GLuint program_ = 0;
+        std::filesystem::file_time_type vertexStamp_{};
+        std::filesystem::file_time_type fragmentStamp_{};
         GLint modelLocation_ = -1;
         GLint viewLocation_ = -1;
         GLint projectionLocation_ = -1;

@@ -1,11 +1,11 @@
 #include "Dx12Renderer.h"
+#include "ShaderFiles.h"
 
 #include <algorithm>
 #include <array>
 #include <cstring>
 #include <limits>
 
-#include <d3dcompiler.h>
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/type_ptr.hpp>
 
@@ -13,7 +13,7 @@ namespace scene_editor
 {
     namespace
     {
-        // 该结构与 kRayShader 中的 RayObject 保持字段顺序和 16 字节对齐。
+        // 该结构与 RayTrace.hlsl 中的 RayObject 保持字段顺序和 16 字节对齐。
         // 矩阵用于把世界射线变换到物体空间。material 保留 Phong 字段，
         // pbr 按 enabled/metallic/roughness/保留位布局，二者直接供 DXR 读取。
         struct RayObjectGpu
@@ -74,870 +74,10 @@ namespace scene_editor
             glm::vec4 patternData;
         };
 
-        constexpr char kRasterShader[] = R"(
-cbuffer RootConstants : register(b0)
-{
-    float4x4 uMvp;
-    float4x4 uModel;
-    float4 uColor;
-    float4 uMaterial;
-    float4 uPbr;
-    float4 uLightPosition;
-    float4 uIntensity;
-    float4 uEye;
-    float4x4 uInversePattern;
-    float4x4 uPatternTransform;
-    float4 uPatternA;
-    float4 uPatternB;
-    float4 uPatternData;
-};
-
-struct VertexInput
-{
-    float3 position : POSITION;
-    float3 normal : NORMAL;
-};
-
-struct VertexOutput
-{
-    float4 position : SV_POSITION;
-    float3 worldPosition : TEXCOORD0;
-    float3 normal : TEXCOORD1;
-    float3 objectPosition : TEXCOORD2;
-};
-
-VertexOutput VSMain(VertexInput input)
-{
-    // 顶点位置在裁剪空间输出，世界位置和法线传给像素着色器计算光照。
-    VertexOutput output;
-    float4 worldPosition = mul(uModel, float4(input.position, 1.0));
-    output.position = mul(uMvp, float4(input.position, 1.0));
-
-    // 共享相机使用 OpenGL 裁剪空间。让纹理首行对应画面底部，并将深度从 [-w,w] 映射到 [0,w]。
-    output.position.y = -output.position.y;
-    output.position.z = (output.position.z + output.position.w) * 0.5;
-
-    output.worldPosition = worldPosition.xyz;
-    output.normal = normalize(mul((float3x3)uModel, input.normal));
-    output.objectPosition = input.position;
-    return output;
-}
-
-static const int kPerlinPermutation[256] = {151,160,137,91,90,15,131,13,201,95,96,53,194,233,7,225,140,36,103,30,69,142,8,99,37,240,21,10,23,190,6,148,247,120,234,75,0,26,197,62,94,252,219,203,117,35,11,32,57,177,33,88,237,149,56,87,174,20,125,136,171,168,68,175,74,165,71,134,139,48,27,166,77,146,158,231,83,111,229,122,60,211,133,230,220,105,92,41,55,46,245,40,244,102,143,54,65,25,63,161,1,216,80,73,209,76,132,187,208,89,18,169,200,196,135,130,116,188,159,86,164,100,109,198,173,186,3,64,52,217,226,250,124,123,5,202,38,147,118,126,255,82,85,212,207,206,59,227,47,16,58,17,182,189,28,42,223,183,170,213,119,248,152,2,44,154,163,70,221,153,101,155,167,43,172,9,129,22,39,253,19,98,108,110,79,113,224,232,178,185,112,104,218,246,97,228,251,34,242,193,238,210,144,12,191,179,162,241,81,51,145,235,249,14,239,107,49,192,214,31,181,199,106,157,184,84,204,176,115,121,50,45,127,4,150,254,138,236,205,93,222,114,67,29,24,72,243,141,128,195,78,66,215,61,156,180};
-
-int PerlinIndex(int value)
-{
-    const int wrapped = value % 256;
-    return wrapped < 0 ? wrapped + 256 : wrapped;
-}
-
-int PerlinPerm(int value)
-{
-    return kPerlinPermutation[PerlinIndex(value)];
-}
-
-float PerlinFade(float value)
-{
-    return value * value * value * (value * (value * 6.0 - 15.0) + 10.0);
-}
-
-float PerlinGradient(int hash, float3 delta)
-{
-    const int gradient = hash & 15;
-    const float u = gradient < 8 ? delta.x : delta.y;
-    const float v = gradient < 4
-        ? delta.y : (gradient == 12 || gradient == 14 ? delta.x : delta.z);
-    return ((gradient & 1) != 0 ? -u : u)
-        + ((gradient & 2) != 0 ? -v : v);
-}
-
-float PerlinNoise(float3 sampleCoord)
-{
-    const int3 cell = (int3)floor(sampleCoord);
-    const float3 delta = sampleCoord - floor(sampleCoord);
-    const float3 fade = float3(PerlinFade(delta.x), PerlinFade(delta.y),
-        PerlinFade(delta.z));
-    float values[2][2][2];
-    for (int z = 0; z < 2; ++z)
-    {
-        for (int y = 0; y < 2; ++y)
-        {
-            for (int x = 0; x < 2; ++x)
-            {
-                const int hash = PerlinPerm(PerlinPerm(PerlinPerm(cell.x + x)
-                    + cell.y + y) + cell.z + z);
-                values[x][y][z] = PerlinGradient(hash,
-                    delta - float3(x, y, z));
-            }
-        }
-    }
-    const float x00 = lerp(values[0][0][0], values[1][0][0], fade.x);
-    const float x10 = lerp(values[0][1][0], values[1][1][0], fade.x);
-    const float x01 = lerp(values[0][0][1], values[1][0][1], fade.x);
-    const float x11 = lerp(values[0][1][1], values[1][1][1], fade.x);
-    return lerp(lerp(x00, x10, fade.y), lerp(x01, x11, fade.y), fade.z);
-}
-
-float3 PerlinOffset(float3 inputCoord, float enabled, float strength, float frequency)
-{
-    if (enabled < 0.5 || strength == 0.0)
-    {
-        return inputCoord;
-    }
-    const float3 sampleCoord = inputCoord * frequency;
-    return inputCoord + float3(PerlinNoise(sampleCoord),
-        PerlinNoise(sampleCoord + float3(0.0, 0.0, 151.0)),
-        PerlinNoise(sampleCoord + float3(0.0, 0.0, 160.0))) * strength;
-}
-
-
-float3 PatternColor(float3 objectPosition)
-{
-    const bool isPlane = floor(uPatternData.y / 4.0) > 0.5;
-    const int patternType = (int)fmod(uPatternData.y, 4.0);
-    if (isPlane)
-    {
-        objectPosition.y = 0.0;
-    }
-    float3 patternPoint = mul(uInversePattern, float4(objectPosition, 1.0)).xyz;
-    if (isPlane)
-    {
-        patternPoint.y = 0.0;
-    }
-    patternPoint = PerlinOffset(patternPoint, uPatternData.z, uPatternData.w,
-        uPatternB.w);
-
-    if (patternType == 1)
-    {
-        return fmod(floor(patternPoint.x), 2.0) == 0.0 ? uPatternA.rgb : uPatternB.rgb;
-    }
-    if (patternType == 2)
-    {
-        const float offset = isPlane ? 0.5 : 1.0;
-        float3 gradientPoint = mul(uPatternTransform,
-            float4(objectPosition + float3(offset, 0.0, 0.0), 1.0)).xyz;
-        gradientPoint = PerlinOffset(gradientPoint, uPatternData.z,
-            uPatternData.w, uPatternB.w);
-        return lerp(uPatternA.rgb, uPatternB.rgb,
-            frac(gradientPoint.x * uPatternA.w));
-    }
-    if (patternType == 3)
-    {
-        const float radius = length(patternPoint.xz);
-        return fmod(floor(radius), 2.0) == 0.0 ? uPatternA.rgb : uPatternB.rgb;
-    }
-    const float cell = floor(patternPoint.x) + floor(patternPoint.y)
-        + floor(patternPoint.z);
-    return fmod(cell, 2.0) == 0.0 ? uPatternA.rgb : uPatternB.rgb;
-}
-
-float3 FresnelSchlick(float viewDotHalf, float3 f0)
-{
-    return f0 + (1.0 - f0) * pow(1.0 - viewDotHalf, 5.0);
-}
-
-float3 PbrColor(float3 baseColor, float3 normal, float3 eye, float3 light)
-{
-    // 光栅路径在像素着色器中计算世界空间直接光，uPbr 按 enabled/metallic/roughness 读取。
-    const float pi = 3.14159265358979323846;
-    const float metallic = saturate(uPbr.y);
-    const float roughness = clamp(uPbr.z, 0.04, 1.0);
-    const float normalDotView = max(dot(normal, eye), 0.0);
-    const float normalDotLight = max(dot(normal, light), 0.0);
-    if (normalDotLight <= 0.0)
-    {
-        return baseColor * uMaterial.x;
-    }
-
-    const float3 halfVector = normalize(eye + light);
-    const float normalDotHalf = max(dot(normal, halfVector), 0.0);
-    const float viewDotHalf = max(dot(eye, halfVector), 0.0);
-    const float3 f0 = lerp(float3(0.04, 0.04, 0.04), baseColor, metallic);
-    const float3 fresnel = FresnelSchlick(viewDotHalf, f0);
-    const float3 diffuseWeight = (1.0 - fresnel) * (1.0 - metallic);
-    const float3 diffuse = diffuseWeight * baseColor / pi;
-    const float alpha = roughness * roughness;
-    const float alphaSquared = alpha * alpha;
-    const float denominator = normalDotHalf * normalDotHalf
-        * (alphaSquared - 1.0) + 1.0;
-    const float distribution = alphaSquared / (pi * denominator * denominator);
-    const float k = (roughness + 1.0) * (roughness + 1.0) / 8.0;
-    const float viewGeometry = normalDotView / (normalDotView * (1.0 - k) + k);
-    const float lightGeometry = normalDotLight / (normalDotLight * (1.0 - k) + k);
-    const float3 specular = fresnel * distribution * viewGeometry * lightGeometry
-        / max(4.0 * normalDotView * normalDotLight, 0.000001);
-    return baseColor * uMaterial.x + (diffuse + specular) * normalDotLight;
-}
-
-float3 GridColor(float3 worldPosition)
-{
-    // 世界 XZ 平面每单位一格，导数控制像素线宽，与 OpenGL 一致。
-    float2 p = worldPosition.xz;
-    float2 pixel = max(fwidth(p), float2(0.0001, 0.0001));
-    float2 edge = abs(frac(p + 0.5) - 0.5) / pixel;
-    float gridLine = 1.0 - smoothstep(0.0, 1.0, min(edge.x, edge.y));
-    float3 grid = float3(0.24, 0.29, 0.35) * gridLine;
-    grid = lerp(grid, float3(0.65, 0.26, 0.24), 1.0 - smoothstep(0.0, 1.4, abs(p.y) / pixel.y));
-    grid = lerp(grid, float3(0.23, 0.43, 0.78), 1.0 - smoothstep(0.0, 1.4, abs(p.x) / pixel.x));
-    float fade = 1.0 - smoothstep(4.0, 28.0, distance(uEye.xyz, worldPosition));
-    return lerp(uColor.rgb, grid, gridLine * fade * 0.58);
-}
-
-float4 PSMain(VertexOutput input) : SV_TARGET
-{
-    if (uEye.w > 0.5)
-    {
-        // 网格颜色已处于显示空间，无需再做材质光照或伽马编码。
-        return float4(GridColor(input.worldPosition), 1.0);
-    }
-
-    // DX12 光栅后端复用编辑器材质参数，并在输出前做一次伽马校正。
-    float3 normal = normalize(input.normal);
-    float3 eye = normalize(uEye.xyz - input.worldPosition);
-    normal = dot(normal, eye) < 0.0 ? -normal : normal;
-    float3 light = normalize(uLightPosition.xyz - input.worldPosition);
-    float diffuse = max(dot(normal, light), 0.0);
-    float3 reflected = reflect(-light, normal);
-    float specular = pow(max(dot(reflected, eye), 0.0), max(uMaterial.w, 0.001));
-    const bool patternEnabled = uPatternData.x > 0.5;
-    const bool selected = uColor.w > 0.5;
-    const float3 baseColor = patternEnabled ? PatternColor(input.objectPosition) : uColor.rgb;
-    float3 color = uPbr.x > 0.5
-        ? PbrColor(baseColor, normal, eye, light)
-        : baseColor * (uMaterial.x + uMaterial.y * diffuse);
-    if (uPbr.x <= 0.5 && diffuse > 0.0)
-    {
-        color += uMaterial.z * specular;
-    }
-    color *= uIntensity.rgb;
-    color = pow(saturate(color), 1.0 / 2.2);
-
-    // 与 OpenGL 视口一致，在伽马校正后叠加选中高亮。
-    if (selected)
-    {
-        const float3 highlight = float3(1.0, 0.69, 0.15);
-        const float rim = 1.0 - smoothstep(0.0, 0.32, dot(eye, normal));
-        color = lerp(color, highlight, lerp(0.27, 1.0, rim));
-    }
-    return float4(color, 1.0);
-}
-)";
-
         // 第一版 DXR 使用覆盖场景的保守 AABB。
         // 命中着色器从结构化缓冲区读取对象，并执行球体或有限平面求交，
         // 因此场景数据格式不依赖加速结构的几何布局。
-        constexpr char kRayShader[] = R"(
-struct RayObject
-{
-    float4x4 model;
-    float4x4 inverseModel;
-    float4x4 normalModel;
-    float4 color;
-    float4 material;
-    float4 pbr;
-    float4 optical;
-    float4 typeData;
-    float4x4 inversePattern;
-    float4x4 patternTransform;
-    float4 patternA;
-    float4 patternB;
-    float4 patternData;
-};
 
-struct RayTriangle
-{
-    float4 a;
-    float4 b;
-    float4 c;
-};
-
-struct RayPayload
-{
-    float4 color;
-    uint depth;
-};
-
-struct HitAttributes
-{
-    float3 normal;
-};
-
-RaytracingAccelerationStructure Scene : register(t0);
-StructuredBuffer<RayObject> Objects : register(t1);
-StructuredBuffer<RayTriangle> Triangles : register(t2);
-RWTexture2D<float4> Output : register(u0);
-
-cbuffer CameraData : register(b0)
-{
-    float4 cameraOrigin;
-    float4 cameraForward;
-    float4 cameraRight;
-    float4 cameraUp;
-    float4 cameraViewport;
-    float4 lightPosition;
-    float4 lightIntensity;
-    float4 background;
-};
-
-// 类型编号与 SceneTypes.h 的 ObjectType 一致。
-static const float kCubeType = 2.0;
-static const float kMeshType = 3.0;
-
-bool CubeInterval(float3 origin, float3 direction, out float entry, out float exitDistance)
-{
-    const float extent = 1.0;
-    const float rayLimit = 1e30;
-    entry = -rayLimit;
-    exitDistance = rayLimit;
-    for (int axis = 0; axis < 3; ++axis)
-    {
-        const float start = origin[axis];
-        const float step = direction[axis];
-
-        // 平行时只判断起点是否落在这一轴的范围内，避免除以零。
-        if (step == 0.0)
-        {
-            if (abs(start) > extent)
-            {
-                return false;
-            }
-            continue;
-        }
-
-        const float first = (-extent - start) / step;
-        const float second = (extent - start) / step;
-        entry = max(entry, min(first, second));
-        exitDistance = min(exitDistance, max(first, second));
-        if (entry > exitDistance)
-        {
-            return false;
-        }
-    }
-    return true;
-}
-
-bool IntersectObject(RayObject object, float3 origin, float3 direction,
-                     out float distance, out float3 normal)
-{
-    // 先把世界射线变换到对象空间，统一使用单位球和半单位平面求交。
-    float3 localOrigin = mul(object.inverseModel, float4(origin, 1.0)).xyz;
-    float3 localDirection = normalize(mul((float3x3)object.inverseModel, direction));
-    float localDistance = 1e30;
-    float3 localNormal = 0.0;
-    float3 localPointTemp = 0.0;
-    float a = 0.0;
-    float b = 0.0;
-    float c = 0.0;
-    float discriminant = 0.0;
-    float root = 0.0;
-    float first = 0.0;
-    float second = 0.0;
-    float candidate = 0.0;
-    bool hit = false;
-    if (object.typeData.x < 0.5)
-    {
-        // 单位球的二次方程求交。模型矩阵负责半径、位置和旋转缩放。
-        float3 offset = localOrigin;
-        a = dot(localDirection, localDirection);
-        b = 2.0 * dot(offset, localDirection);
-        c = dot(offset, offset) - 1.0;
-        discriminant = b * b - 4.0 * a * c;
-        if (discriminant >= 0.0)
-        {
-            root = sqrt(discriminant);
-            first = (-b - root) / (2.0 * a);
-            second = (-b + root) / (2.0 * a);
-            localDistance = first > 0.0001 ? first : second;
-            if (localDistance > 0.0001)
-            {
-                localPointTemp = localOrigin + localDirection * localDistance;
-                localNormal = normalize(localPointTemp);
-                hit = true;
-            }
-        }
-    }
-    else if (object.typeData.x == kCubeType)
-    {
-        // 立方体使用局部空间 [-1, 1] 的 slab 求交。
-        float nearDistance;
-        float farDistance;
-        if (CubeInterval(localOrigin, localDirection, nearDistance, farDistance))
-        {
-            localDistance = nearDistance > 0.0001 ? nearDistance : farDistance;
-            localPointTemp = localOrigin + localDirection * localDistance;
-            float3 absolutePoint = abs(localPointTemp);
-            if (absolutePoint.x >= absolutePoint.y && absolutePoint.x >= absolutePoint.z)
-            {
-                localNormal = float3(sign(localPointTemp.x), 0.0, 0.0);
-            }
-            else if (absolutePoint.y >= absolutePoint.z)
-            {
-                localNormal = float3(0.0, sign(localPointTemp.y), 0.0);
-            }
-            else
-            {
-                localNormal = float3(0.0, 0.0, sign(localPointTemp.z));
-            }
-            hit = localDistance > 0.0001;
-        }
-    }
-    else if (object.typeData.x == kMeshType)
-    {
-        for (uint triangleIndex = (uint)object.typeData.z;
-             triangleIndex < (uint)(object.typeData.z + object.typeData.w); ++triangleIndex)
-        {
-            RayTriangle tri = Triangles[triangleIndex];
-            float3 edge1 = tri.b.xyz - tri.a.xyz;
-            float3 edge2 = tri.c.xyz - tri.a.xyz;
-            float3 directionCross = cross(localDirection, edge2);
-            float determinant = dot(edge1, directionCross);
-            if (abs(determinant) <= 0.00001)
-            {
-                continue;
-            }
-            float inverse = 1.0 / determinant;
-            float3 delta = localOrigin - tri.a.xyz;
-            float u = inverse * dot(delta, directionCross);
-            if (u < 0.0 || u > 1.0)
-            {
-                continue;
-            }
-            float3 originCross = cross(delta, edge1);
-            float v = inverse * dot(localDirection, originCross);
-            if (v < 0.0 || u + v > 1.0)
-            {
-                continue;
-            }
-            float candidate = inverse * dot(edge2, originCross);
-            if (candidate > 0.0001 && candidate < localDistance)
-            {
-                localDistance = candidate;
-                localPointTemp = localOrigin + localDirection * candidate;
-                localNormal = normalize(cross(edge1, edge2));
-                hit = true;
-            }
-        }
-    }
-    else if (abs(localDirection.y) > 0.00001)
-    {
-        // 平面只接受有限范围 [-0.5, 0.5]，与 CreateMeshes 的网格范围一致。
-        candidate = -localOrigin.y / localDirection.y;
-        localPointTemp = localOrigin + localDirection * candidate;
-        if (candidate > 0.0001 && abs(localPointTemp.x) <= 0.5 && abs(localPointTemp.z) <= 0.5)
-        {
-            localDistance = candidate;
-            localNormal = float3(0.0, 1.0, 0.0);
-            hit = true;
-        }
-    }
-    if (!hit)
-    {
-        distance = 0.0;
-        normal = 0.0;
-        return false;
-    }
-    float3 localPoint = localOrigin + localDirection * localDistance;
-    float3 worldPoint = mul(object.model, float4(localPoint, 1.0)).xyz;
-    distance = dot(worldPoint - origin, direction);
-    normal = normalize(mul((float3x3)object.normalModel, localNormal));
-    return distance > 0.0001;
-}
-
-bool SceneHit(float3 origin, float3 direction, out uint index,
-              out float distance, out float3 normal)
-{
-    // 真实对象目前在结构化缓冲区中线性遍历。全局 AABB 只负责让 DXR 调用命中组。
-    index = 0;
-    distance = 1e30;
-    normal = 0.0;
-    bool hit = false;
-    uint count = (uint)cameraViewport.z;
-    for (uint i = 0; i < count; ++i)
-    {
-        float candidate;
-        float3 candidateNormal;
-        if (IntersectObject(Objects[i], origin, direction, candidate, candidateNormal)
-            && candidate < distance)
-        {
-            index = i;
-            distance = candidate;
-            normal = candidateNormal;
-            hit = true;
-        }
-    }
-    return hit;
-}
-
-bool Blocked(float3 origin, float3 direction, float maxDistance)
-{
-    // 阴影射线只需判断最近命中是否位于光源之前。
-    uint index;
-    float distance;
-    float3 normal;
-    if (!SceneHit(origin, direction, index, distance, normal))
-    {
-        return false;
-    }
-    return distance < maxDistance;
-}
-
-static const int kPerlinPermutation[256] = {151,160,137,91,90,15,131,13,201,95,96,53,194,233,7,225,140,36,103,30,69,142,8,99,37,240,21,10,23,190,6,148,247,120,234,75,0,26,197,62,94,252,219,203,117,35,11,32,57,177,33,88,237,149,56,87,174,20,125,136,171,168,68,175,74,165,71,134,139,48,27,166,77,146,158,231,83,111,229,122,60,211,133,230,220,105,92,41,55,46,245,40,244,102,143,54,65,25,63,161,1,216,80,73,209,76,132,187,208,89,18,169,200,196,135,130,116,188,159,86,164,100,109,198,173,186,3,64,52,217,226,250,124,123,5,202,38,147,118,126,255,82,85,212,207,206,59,227,47,16,58,17,182,189,28,42,223,183,170,213,119,248,152,2,44,154,163,70,221,153,101,155,167,43,172,9,129,22,39,253,19,98,108,110,79,113,224,232,178,185,112,104,218,246,97,228,251,34,242,193,238,210,144,12,191,179,162,241,81,51,145,235,249,14,239,107,49,192,214,31,181,199,106,157,184,84,204,176,115,121,50,45,127,4,150,254,138,236,205,93,222,114,67,29,24,72,243,141,128,195,78,66,215,61,156,180};
-
-int PerlinIndex(int value)
-{
-    const int wrapped = value % 256;
-    return wrapped < 0 ? wrapped + 256 : wrapped;
-}
-
-int PerlinPerm(int value)
-{
-    return kPerlinPermutation[PerlinIndex(value)];
-}
-
-float PerlinFade(float value)
-{
-    return value * value * value * (value * (value * 6.0 - 15.0) + 10.0);
-}
-
-float PerlinGradient(int hash, float3 delta)
-{
-    const int gradient = hash & 15;
-    const float u = gradient < 8 ? delta.x : delta.y;
-    const float v = gradient < 4
-        ? delta.y : (gradient == 12 || gradient == 14 ? delta.x : delta.z);
-    return ((gradient & 1) != 0 ? -u : u)
-        + ((gradient & 2) != 0 ? -v : v);
-}
-
-float PerlinNoise(float3 sampleCoord)
-{
-    const int3 cell = (int3)floor(sampleCoord);
-    const float3 delta = sampleCoord - floor(sampleCoord);
-    const float3 fade = float3(PerlinFade(delta.x), PerlinFade(delta.y),
-        PerlinFade(delta.z));
-    float values[2][2][2];
-    for (int z = 0; z < 2; ++z)
-    {
-        for (int y = 0; y < 2; ++y)
-        {
-            for (int x = 0; x < 2; ++x)
-            {
-                const int hash = PerlinPerm(PerlinPerm(PerlinPerm(cell.x + x)
-                    + cell.y + y) + cell.z + z);
-                values[x][y][z] = PerlinGradient(hash,
-                    delta - float3(x, y, z));
-            }
-        }
-    }
-    const float x00 = lerp(values[0][0][0], values[1][0][0], fade.x);
-    const float x10 = lerp(values[0][1][0], values[1][1][0], fade.x);
-    const float x01 = lerp(values[0][0][1], values[1][0][1], fade.x);
-    const float x11 = lerp(values[0][1][1], values[1][1][1], fade.x);
-    return lerp(lerp(x00, x10, fade.y), lerp(x01, x11, fade.y), fade.z);
-}
-
-float3 PerlinOffset(float3 inputCoord, float enabled, float strength, float frequency)
-{
-    if (enabled < 0.5 || strength == 0.0)
-    {
-        return inputCoord;
-    }
-    const float3 sampleCoord = inputCoord * frequency;
-    return inputCoord + float3(PerlinNoise(sampleCoord),
-        PerlinNoise(sampleCoord + float3(0.0, 0.0, 151.0)),
-        PerlinNoise(sampleCoord + float3(0.0, 0.0, 160.0))) * strength;
-}
-
-
-float3 PatternColor(RayObject object, float3 worldPosition)
-{
-    const bool isPlane = floor(object.patternData.y / 4.0) > 0.5;
-    const int patternType = (int)fmod(object.patternData.y, 4.0);
-    float3 localSurface = mul(object.inverseModel, float4(worldPosition, 1.0)).xyz;
-    if (isPlane)
-    {
-        localSurface.y = 0.0;
-    }
-    float3 patternCoord = mul(object.inversePattern,
-        float4(localSurface, 1.0)).xyz;
-    if (isPlane)
-    {
-        patternCoord.y = 0.0;
-    }
-    patternCoord = PerlinOffset(patternCoord, object.patternData.z,
-        object.patternData.w, object.patternB.w);
-
-    if (patternType == 1)
-    {
-        return fmod(floor(patternCoord.x), 2.0) == 0.0
-            ? object.patternA.rgb : object.patternB.rgb;
-    }
-    if (patternType == 2)
-    {
-        const float offset = isPlane ? 0.5 : 1.0;
-        float3 gradientCoord = mul(object.patternTransform,
-            float4(localSurface + float3(offset, 0.0, 0.0), 1.0)).xyz;
-        gradientCoord = PerlinOffset(gradientCoord, object.patternData.z,
-            object.patternData.w, object.patternB.w);
-        return lerp(object.patternA.rgb, object.patternB.rgb,
-            frac(gradientCoord.x * object.patternA.w));
-    }
-    if (patternType == 3)
-    {
-        const float radius = length(patternCoord.xz);
-        return fmod(floor(radius), 2.0) == 0.0
-            ? object.patternA.rgb : object.patternB.rgb;
-    }
-    const float cell = floor(patternCoord.x) + floor(patternCoord.y)
-        + floor(patternCoord.z);
-    return fmod(cell, 2.0) == 0.0 ? object.patternA.rgb : object.patternB.rgb;
-}
-
-float3 FresnelSchlick(float viewDotHalf, float3 f0)
-{
-    return f0 + (1.0 - f0) * pow(1.0 - viewDotHalf, 5.0);
-}
-
-float3 PbrColor(RayObject object, float3 baseColor, float3 normal, float3 eye,
-    float3 light, float visibility)
-{
-    // DXR 手动求交后的命中数据仍在世界空间，visibility 由同一对象遍历得到。
-    const float pi = 3.14159265358979323846;
-    const float metallic = saturate(object.pbr.y);
-    const float roughness = clamp(object.pbr.z, 0.04, 1.0);
-    const float normalDotView = max(dot(normal, eye), 0.0);
-    const float normalDotLight = max(dot(normal, light), 0.0);
-    float3 result = baseColor * object.material.x;
-    if (normalDotLight <= 0.0 || visibility <= 0.0)
-    {
-        return result;
-    }
-
-    const float3 halfVector = normalize(eye + light);
-    const float normalDotHalf = max(dot(normal, halfVector), 0.0);
-    const float viewDotHalf = max(dot(eye, halfVector), 0.0);
-    const float3 f0 = lerp(float3(0.04, 0.04, 0.04), baseColor, metallic);
-    const float3 fresnel = FresnelSchlick(viewDotHalf, f0);
-    const float3 diffuseWeight = (1.0 - fresnel) * (1.0 - metallic);
-    const float3 diffuse = diffuseWeight * baseColor / pi;
-    const float alpha = roughness * roughness;
-    const float alphaSquared = alpha * alpha;
-    const float denominator = normalDotHalf * normalDotHalf
-        * (alphaSquared - 1.0) + 1.0;
-    const float distribution = alphaSquared / (pi * denominator * denominator);
-    const float k = (roughness + 1.0) * (roughness + 1.0) / 8.0;
-    const float viewGeometry = normalDotView / (normalDotView * (1.0 - k) + k);
-    const float lightGeometry = normalDotLight / (normalDotLight * (1.0 - k) + k);
-    const float3 specular = fresnel * distribution * viewGeometry * lightGeometry
-        / max(4.0 * normalDotView * normalDotLight, 0.000001);
-    return result + (diffuse + specular) * normalDotLight * visibility;
-}
-
-float3 TraceSurface(float3 origin, float3 direction)
-{
-    // 计算一次直接光照。阴影通过同一套对象求交实现硬阴影。
-    uint index;
-    float distance;
-    float3 normal;
-    if (!SceneHit(origin, direction, index, distance, normal))
-    {
-        return background.rgb;
-    }
-    RayObject object = Objects[index];
-    float3 hitPoint = origin + direction * distance;
-    float3 eye = normalize(-direction);
-    normal = dot(normal, eye) < 0.0 ? -normal : normal;
-    float3 toLight = lightPosition.xyz - hitPoint;
-    float lightDistance = length(toLight);
-    float3 lightDirection = toLight / max(lightDistance, 0.0001);
-    float diffuse = max(dot(normal, lightDirection), 0.0);
-    float3 reflectedLight = reflect(-lightDirection, normal);
-    float specular = pow(max(dot(reflectedLight, eye), 0.0), max(object.material.w, 0.001));
-    const bool patternEnabled = object.patternData.x > 0.5;
-    const float3 baseColor = patternEnabled
-        ? PatternColor(object, hitPoint) : object.color.rgb;
-    const float visibility = Blocked(hitPoint + normal * 0.001,
-        lightDirection, lightDistance) ? 0.0 : 1.0;
-    float3 color = baseColor * (object.material.x + object.material.y * diffuse);
-    if (object.pbr.x > 0.5)
-    {
-        color = PbrColor(object, baseColor, normal, eye, lightDirection, visibility);
-    }
-    else
-    {
-        if (diffuse > 0.0)
-        {
-            color += object.material.z * specular;
-        }
-        if (visibility <= 0.0)
-        {
-            color = baseColor * object.material.x;
-        }
-    }
-    color *= lightIntensity.rgb;
-    return color;
-}
-
-float schlick(float cosine, float etaI, float etaT)
-{
-    float ratio = etaI / etaT;
-    float sineSquared = ratio * ratio * (1.0 - cosine * cosine);
-    if (sineSquared > 1.0)
-    {
-        return 1.0;
-    }
-    float cosineT = sqrt(1.0 - sineSquared);
-    cosine = etaI > etaT ? cosineT : cosine;
-    float normalReflectance = (etaI - etaT) / (etaI + etaT);
-    normalReflectance *= normalReflectance;
-    return normalReflectance + (1.0 - normalReflectance) * pow(1.0 - cosine, 5.0);
-}
-
-struct TracePath
-{
-    float3 origin;
-    float3 direction;
-    float3 throughput;
-    float ior;
-    uint depth;
-};
-
-float3 TraceColor(float3 origin, float3 direction, uint depth, float currentIor)
-{
-    // DXR Library 不允许递归函数。用固定路径队列展开反射和折射分支。
-    static const uint kMaxTracePaths = 16;
-    static const uint kMaxTraceDepth = 4;
-    TracePath paths[kMaxTracePaths];
-    paths[0].origin = origin;
-    paths[0].direction = direction;
-    paths[0].throughput = 1.0;
-    paths[0].ior = currentIor;
-    paths[0].depth = depth;
-    uint pathCount = 1;
-    float3 color = 0.0;
-
-    for (uint pathIndex = 0; pathIndex < kMaxTracePaths && pathIndex < pathCount; ++pathIndex)
-    {
-        const TracePath path = paths[pathIndex];
-        uint index;
-        float distance;
-        float3 normal;
-        if (!SceneHit(path.origin, path.direction, index, distance, normal))
-        {
-            color += path.throughput * background.rgb;
-            continue;
-        }
-        RayObject object = Objects[index];
-        const float3 hitPoint = path.origin + path.direction * distance;
-        const float3 surfaceColor = TraceSurface(path.origin, path.direction);
-        const bool inside = dot(normal, path.direction) > 0.0;
-        normal = inside ? -normal : normal;
-        const float etaI = path.ior;
-        const float etaT = inside ? 1.0 : max(object.optical.z, 0.0001);
-        const float cosineI = clamp(dot(-path.direction, normal), 0.0, 1.0);
-        float reflectionWeight = saturate(object.optical.x);
-        float refractionWeight = saturate(object.optical.y);
-        if (reflectionWeight > 0.0 && refractionWeight > 0.0)
-        {
-            const float reflectance = schlick(cosineI, etaI, etaT);
-            reflectionWeight *= reflectance;
-            refractionWeight *= 1.0 - reflectance;
-        }
-        color += path.throughput * surfaceColor
-            * max(0.0, 1.0 - reflectionWeight - refractionWeight);
-        if (path.depth >= kMaxTraceDepth)
-        {
-            continue;
-        }
-        if (reflectionWeight > 0.0 && pathCount < kMaxTracePaths)
-        {
-            paths[pathCount].origin = hitPoint + normal * 0.001;
-            paths[pathCount].direction = normalize(reflect(path.direction, normal));
-            paths[pathCount].throughput = path.throughput * reflectionWeight;
-            paths[pathCount].ior = etaI;
-            paths[pathCount].depth = path.depth + 1;
-            ++pathCount;
-        }
-        const float ratio = etaI / etaT;
-        const float sineSquaredT = ratio * ratio * (1.0 - cosineI * cosineI);
-        if (refractionWeight > 0.0 && sineSquaredT <= 1.0
-            && pathCount < kMaxTracePaths)
-        {
-            const float cosineT = sqrt(1.0 - sineSquaredT);
-            paths[pathCount].origin = hitPoint - normal * 0.001;
-            paths[pathCount].direction = normalize(path.direction * ratio
-                + normal * (ratio * cosineI - cosineT));
-            paths[pathCount].throughput = path.throughput * refractionWeight;
-            paths[pathCount].ior = etaT;
-            paths[pathCount].depth = path.depth + 1;
-            ++pathCount;
-        }
-    }
-    return color;
-}
-
-[shader("raygeneration")]
-void RayGen()
-{
-    // 每个 DispatchRays 像素生成一条中心采样射线，并将结果写入 UAV。
-    uint2 pixel = DispatchRaysIndex().xy;
-    uint2 size = DispatchRaysDimensions().xy;
-    float2 sample = (float2(pixel) + 0.5) / float2(size);
-    float2 offset = sample * 2.0 - 1.0;
-    float3 direction = normalize(cameraForward.xyz
-        + cameraRight.xyz * offset.x * cameraViewport.x
-        + cameraUp.xyz * offset.y * cameraViewport.y);
-    RayPayload payload;
-    payload.depth = 0;
-    payload.color = float4(background.rgb, 1.0);
-    RayDesc ray;
-    ray.Origin = cameraOrigin.xyz;
-    ray.Direction = direction;
-    ray.TMin = 0.001;
-    ray.TMax = 1000.0;
-    TraceRay(Scene, RAY_FLAG_NONE, 0xff, 0, 1, 0, ray, payload);
-    // 在线性空间完成路径累加，写入显示纹理时与 GLSL 使用相同伽马。
-    const float gamma = 2.2;
-    Output[pixel] = float4(pow(saturate(payload.color.rgb), 1.0 / gamma), 1.0);
-}
-
-[shader("miss")]
-void Miss(inout RayPayload payload)
-{
-    // 主射线没有命中时使用编辑器统一的 CornflowerBlue 背景。
-    payload.color = float4(background.rgb, 1.0);
-}
-
-[shader("miss")]
-void ShadowMiss(inout RayPayload payload)
-{
-    payload.color = 0.0;
-}
-
-[shader("anyhit")]
-void ShadowAnyHit(inout RayPayload payload, HitAttributes attributes)
-{
-    payload.color = 1.0;
-    AcceptHitAndEndSearch();
-}
-
-[shader("intersection")]
-void Intersection()
-{
-    // 全局 AABB 的交点由自定义求交函数重新计算，报告一个占位命中。
-    HitAttributes attributes;
-    attributes.normal = 0.0;
-    ReportHit(RayTMin(), 0, attributes);
-}
-
-[shader("closesthit")]
-void ClosestHit(inout RayPayload payload, HitAttributes attributes)
-{
-    // 命中组只负责把世界射线交给场景求交和材质着色逻辑。
-    payload.color = float4(TraceColor(WorldRayOrigin(), WorldRayDirection(),
-        payload.depth, 1.0), 1.0);
-}
-)";
 
         glm::mat4 Model(const SceneObject& object)
         {
@@ -1072,6 +212,11 @@ void ClosestHit(inout RayPayload payload, HitAttributes attributes)
         rayState_.Reset();
         rayRootSignature_.Reset();
         rayDevice_.Reset();
+        if (dxcModule_ != nullptr)
+        {
+            FreeLibrary(dxcModule_);
+            dxcModule_ = nullptr;
+        }
         commandList_.Reset();
         allocator_.Reset();
         queue_.Reset();
@@ -1111,6 +256,25 @@ void ClosestHit(inout RayPayload payload, HitAttributes attributes)
             const auto* object = scene.Find(entry.first);
             return !object || object->Type() != ObjectType::Mesh;
         });
+
+#if defined(_DEBUG)
+        if (shader_files::Changed(L"DX12/Raster.hlsl", rasterStamp_))
+        {
+            std::string error;
+            if (!CreatePipeline(error))
+            {
+                OutputDebugStringA(("DX12 Raster Shader reload failed: " + error + "\n").c_str());
+            }
+        }
+        if (rayTracing_ && shader_files::Changed(L"DX12/RayTrace.hlsl", rayStamp_))
+        {
+            std::string error;
+            if (!CreateRayPipeline(error))
+            {
+                OutputDebugStringA(("DXR Shader reload failed: " + error + "\n").c_str());
+            }
+        }
+#endif
 
         // 一个后端同时支持图形 PSO 和 DXR 两条路径，输出接口保持一致。
         if (rayTracing_)
@@ -1286,6 +450,9 @@ void ClosestHit(inout RayPayload payload, HitAttributes attributes)
     bool Dx12Renderer::CreatePipeline(std::string& error)
     {
         // 光栅根签名使用根 CBV，Pattern 参数较多，放入常量缓冲更清晰。
+        Microsoft::WRL::ComPtr<ID3D12RootSignature> candidateRoot;
+        Microsoft::WRL::ComPtr<ID3D12PipelineState> candidatePipeline;
+        Microsoft::WRL::ComPtr<ID3D12PipelineState> candidateGrid;
         D3D12_ROOT_PARAMETER parameter{};
         parameter.ParameterType = D3D12_ROOT_PARAMETER_TYPE_CBV;
         parameter.Descriptor.ShaderRegister = 0;
@@ -1304,16 +471,16 @@ void ClosestHit(inout RayPayload payload, HitAttributes attributes)
             return false;
         }
         if (FAILED(device_->CreateRootSignature(0, serialized->GetBufferPointer(),
-            serialized->GetBufferSize(), IID_PPV_ARGS(&rootSignature_))))
+            serialized->GetBufferSize(), IID_PPV_ARGS(&candidateRoot))))
         {
             error = "DX12 根签名创建失败";
             return false;
         }
 
-        Microsoft::WRL::ComPtr<ID3DBlob> vertexShader;
-        Microsoft::WRL::ComPtr<ID3DBlob> pixelShader;
-        if (!Compile(kRasterShader, "VSMain", "vs_5_1", vertexShader, error)
-            || !Compile(kRasterShader, "PSMain", "ps_5_1", pixelShader, error))
+        Microsoft::WRL::ComPtr<IDxcBlob> vertexShader;
+        Microsoft::WRL::ComPtr<IDxcBlob> pixelShader;
+        if (!Compile(L"DX12/Raster.hlsl", L"VSMain", L"vs_6_3", vertexShader, error)
+            || !Compile(L"DX12/Raster.hlsl", L"PSMain", L"ps_6_3", pixelShader, error))
         {
             return false;
         }
@@ -1326,7 +493,7 @@ void ClosestHit(inout RayPayload payload, HitAttributes attributes)
         };
         D3D12_GRAPHICS_PIPELINE_STATE_DESC pipeline{};
         // PSO 固定为不剔除的三角形列表，以便平面双面可见并匹配编辑器预览。
-        pipeline.pRootSignature = rootSignature_.Get();
+        pipeline.pRootSignature = candidateRoot.Get();
         pipeline.VS = {vertexShader->GetBufferPointer(), vertexShader->GetBufferSize()};
         pipeline.PS = {pixelShader->GetBufferPointer(), pixelShader->GetBufferSize()};
         D3D12_BLEND_DESC blend{};
@@ -1362,7 +529,7 @@ void ClosestHit(inout RayPayload payload, HitAttributes attributes)
         pipeline.SampleMask = D3D12_DEFAULT_SAMPLE_MASK;
         pipeline.SampleDesc = {1, 0};
         if (FAILED(device_->CreateGraphicsPipelineState(&pipeline,
-            IID_PPV_ARGS(&pipeline_))))
+            IID_PPV_ARGS(&candidatePipeline))))
         {
             error = "DX12 图形管线创建失败";
             return false;
@@ -1370,11 +537,15 @@ void ClosestHit(inout RayPayload payload, HitAttributes attributes)
         // 辅助网格先画且不写深度，地面和下方物体仍可正常覆盖它。
         pipeline.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ZERO;
         if (FAILED(device_->CreateGraphicsPipelineState(&pipeline,
-            IID_PPV_ARGS(&gridPipeline_))))
+            IID_PPV_ARGS(&candidateGrid))))
         {
             error = "DX12 网格管线创建失败";
             return false;
         }
+        rootSignature_ = std::move(candidateRoot);
+        pipeline_ = std::move(candidatePipeline);
+        gridPipeline_ = std::move(candidateGrid);
+        shader_files::Stamp(L"DX12/Raster.hlsl", rasterStamp_);
         return true;
     }
 
@@ -1382,7 +553,11 @@ void ClosestHit(inout RayPayload payload, HitAttributes attributes)
     {
         // DXR 状态对象包含一条 ray-generation、一组 miss 和一个程序化命中组。
         Microsoft::WRL::ComPtr<IDxcBlob> library;
-        if (!CompileRayLibrary(library, error))
+        Microsoft::WRL::ComPtr<ID3D12RootSignature> candidateRoot;
+        Microsoft::WRL::ComPtr<ID3D12StateObject> candidateState;
+        Microsoft::WRL::ComPtr<ID3D12StateObjectProperties> candidateProperties;
+        Microsoft::WRL::ComPtr<ID3D12Resource> candidateTable;
+        if (!Compile(L"DX12/RayTrace.hlsl", nullptr, L"lib_6_3", library, error))
         {
             return false;
         }
@@ -1418,7 +593,7 @@ void ClosestHit(inout RayPayload payload, HitAttributes attributes)
             return false;
         }
         if (FAILED(device_->CreateRootSignature(0, serialized->GetBufferPointer(),
-            serialized->GetBufferSize(), IID_PPV_ARGS(&rayRootSignature_))))
+            serialized->GetBufferSize(), IID_PPV_ARGS(&candidateRoot))))
         {
             error = "DXR 根签名创建失败";
             return false;
@@ -1441,7 +616,7 @@ void ClosestHit(inout RayPayload payload, HitAttributes attributes)
             L"ShadowAnyHit", L"ClosestHit", L"Intersection"
         };
         const D3D12_RAYTRACING_SHADER_CONFIG shaderConfig{32, 16};
-        const D3D12_GLOBAL_ROOT_SIGNATURE globalRoot{rayRootSignature_.Get()};
+        const D3D12_GLOBAL_ROOT_SIGNATURE globalRoot{candidateRoot.Get()};
         const D3D12_RAYTRACING_PIPELINE_CONFIG pipelineConfig{2};
         // 最大递归深度为 2，对应当前着色器的一次反射/折射近似。
         D3D12_STATE_SUBOBJECT subobjects[5]{};
@@ -1455,8 +630,8 @@ void ClosestHit(inout RayPayload payload, HitAttributes attributes)
             static_cast<UINT>(std::size(subobjects)), subobjects
         };
         if (FAILED(rayDevice_->CreateStateObject(&stateDescription,
-            IID_PPV_ARGS(&rayState_)))
-            || FAILED(rayState_.As(&rayProperties_)))
+            IID_PPV_ARGS(&candidateState)))
+            || FAILED(candidateState.As(&candidateProperties)))
         {
             error = "DXR 状态对象创建失败";
             return false;
@@ -1469,7 +644,7 @@ void ClosestHit(inout RayPayload payload, HitAttributes attributes)
         std::vector<std::uint8_t> table(rayRecordSize_ * 4);
         const auto copyIdentifier = [&](UINT index, const wchar_t* name)
         {
-            const void* identifier = rayProperties_->GetShaderIdentifier(name);
+            const void* identifier = candidateProperties->GetShaderIdentifier(name);
             if (identifier == nullptr)
             {
                 return false;
@@ -1484,7 +659,19 @@ void ClosestHit(inout RayPayload payload, HitAttributes attributes)
             error = "DXR Shader 标识符获取失败";
             return false;
         }
-        return CreateBuffer(table.data(), table.size(), rayShaderTable_, error);
+        if (!CreateBuffer(table.data(), table.size(), candidateTable, error))
+        {
+            return false;
+        }
+
+        rayRootSignature_ = std::move(candidateRoot);
+        rayState_ = std::move(candidateState);
+        rayProperties_ = std::move(candidateProperties);
+        rayShaderTable_ = std::move(candidateTable);
+        rayRecordSize_ = (identifierSize + D3D12_RAYTRACING_SHADER_RECORD_BYTE_ALIGNMENT - 1)
+            & ~(D3D12_RAYTRACING_SHADER_RECORD_BYTE_ALIGNMENT - 1);
+        shader_files::Stamp(L"DX12/RayTrace.hlsl", rayStamp_);
+        return true;
     }
 
     bool Dx12Renderer::CreateRayResources(std::string& error)
@@ -1844,75 +1031,86 @@ void ClosestHit(inout RayPayload payload, HitAttributes attributes)
         return true;
     }
 
-    bool Dx12Renderer::Compile(const char* source, const char* entry, const char* target,
-                               Microsoft::WRL::ComPtr<ID3DBlob>& bytecode, std::string& error)
+    bool Dx12Renderer::LoadDxc(std::string& error)
     {
-        // 光栅着色器使用系统 d3dcompiler，编译错误直接返回给后端选择界面。
-        Microsoft::WRL::ComPtr<ID3DBlob> diagnostics;
-        const HRESULT result = D3DCompile(source, std::strlen(source), nullptr, nullptr,
-            nullptr, entry, target, D3DCOMPILE_ENABLE_STRICTNESS, 0,
-            &bytecode, &diagnostics);
-        if (FAILED(result))
+        if (dxcModule_ != nullptr)
         {
-            error = diagnostics ? static_cast<const char*>(diagnostics->GetBufferPointer())
-                : "DX12 Shader 编译失败";
+            return true;
+        }
+
+        dxcModule_ = LoadLibraryW(L"dxcompiler.dll");
+        if (dxcModule_ == nullptr)
+        {
+            dxcModule_ = LoadLibraryW(L"C:\\Program Files (x86)\\Windows Kits\\10\\Redist\\D3D\\x64\\dxcompiler.dll");
+        }
+        if (dxcModule_ == nullptr)
+        {
+            error = "DXC 运行库缺失，无法编译 HLSL";
             return false;
         }
         return true;
     }
 
-    bool Dx12Renderer::CompileRayLibrary(Microsoft::WRL::ComPtr<IDxcBlob>& library,
-                                         std::string& error)
+    bool Dx12Renderer::Compile(const wchar_t* relative, const wchar_t* entry,
+                               const wchar_t* target, Microsoft::WRL::ComPtr<IDxcBlob>& bytecode,
+                               std::string& error)
     {
-        // DXC 与 d3dcompiler 分开发布。显式加载 DLL，缺少运行库时返回可读错误。
-        const wchar_t* compilerDll = L"dxcompiler.dll";
-        HMODULE compiler = LoadLibraryW(compilerDll);
-        if (compiler == nullptr)
+        if (!LoadDxc(error))
         {
-            compiler = LoadLibraryW(L"C:\\Program Files (x86)\\Windows Kits\\10\\Redist\\D3D\\x64\\dxcompiler.dll");
+            return false;
         }
-        if (compiler == nullptr)
+
+        std::string text;
+        std::filesystem::file_time_type stamp;
+        if (!shader_files::Read(relative, text, stamp, error))
         {
-            error = "DXC 运行库缺失，无法编译 DXR Shader";
             return false;
         }
 
         Microsoft::WRL::ComPtr<IDxcUtils> utils;
-        Microsoft::WRL::ComPtr<IDxcCompiler3> compilerApi;
+        Microsoft::WRL::ComPtr<IDxcCompiler3> compiler;
         if (FAILED(DxcCreateInstance(CLSID_DxcUtils, IID_PPV_ARGS(&utils)))
-            || FAILED(DxcCreateInstance(CLSID_DxcCompiler, IID_PPV_ARGS(&compilerApi))))
+            || FAILED(DxcCreateInstance(CLSID_DxcCompiler, IID_PPV_ARGS(&compiler))))
         {
             error = "DXC 接口创建失败";
             return false;
         }
+
         Microsoft::WRL::ComPtr<IDxcBlobEncoding> source;
-        if (FAILED(utils->CreateBlob(kRayShader, static_cast<UINT32>(std::strlen(kRayShader)),
+        if (FAILED(utils->CreateBlob(text.data(), static_cast<UINT32>(text.size()),
             DXC_CP_UTF8, &source)))
         {
-            error = "DXR Shader 源码创建失败";
+            error = "HLSL 源码缓冲创建失败";
             return false;
         }
         const DxcBuffer buffer{source->GetBufferPointer(), source->GetBufferSize(), DXC_CP_UTF8};
-        const wchar_t* arguments[] = {L"-T", L"lib_6_3", L"-HV", L"2021", L"-O3"};
+        const wchar_t* rasterArguments[] = {
+            L"-E", entry, L"-T", target, L"-HV", L"2021", L"-O3"
+        };
+        const wchar_t* libraryArguments[] = {L"-T", target, L"-HV", L"2021", L"-O3"};
+        LPCWSTR* arguments = entry ? rasterArguments : libraryArguments;
+        const UINT32 count = entry ? static_cast<UINT32>(std::size(rasterArguments))
+            : static_cast<UINT32>(std::size(libraryArguments));
         Microsoft::WRL::ComPtr<IDxcResult> result;
-        if (FAILED(compilerApi->Compile(&buffer, arguments, static_cast<UINT32>(std::size(arguments)),
+        if (FAILED(compiler->Compile(&buffer, arguments, count,
             nullptr, IID_PPV_ARGS(&result))))
         {
-            error = "DXR Shader 编译调用失败";
+            error = "DXC 编译调用失败";
             return false;
         }
+
         HRESULT status = S_OK;
         result->GetStatus(&status);
+        Microsoft::WRL::ComPtr<IDxcBlobUtf8> diagnostics;
+        result->GetOutput(DXC_OUT_ERRORS, IID_PPV_ARGS(&diagnostics), nullptr);
         if (FAILED(status))
         {
-            Microsoft::WRL::ComPtr<IDxcBlobUtf8> diagnostics;
-            result->GetOutput(DXC_OUT_ERRORS, IID_PPV_ARGS(&diagnostics), nullptr);
-            error = diagnostics ? diagnostics->GetStringPointer() : "DXR Shader 编译失败";
+            error = diagnostics ? diagnostics->GetStringPointer() : "HLSL 编译失败";
             return false;
         }
-        if (FAILED(result->GetOutput(DXC_OUT_OBJECT, IID_PPV_ARGS(&library), nullptr)))
+        if (FAILED(result->GetOutput(DXC_OUT_OBJECT, IID_PPV_ARGS(&bytecode), nullptr)))
         {
-            error = "DXR Shader 字节码获取失败";
+            error = "HLSL 字节码获取失败";
             return false;
         }
         return true;

@@ -7,6 +7,7 @@
     <ClCompile Include="Source/SceneYaml.cpp"><Filter>Source</Filter></ClCompile>
     <ClCompile Include="Source/Renderer.cpp"><Filter>Source</Filter></ClCompile>
     <ClCompile Include="Source/ComputeRenderer.cpp"><Filter>Source</Filter></ClCompile>
+    <ClCompile Include="Source/ShaderFiles.cpp"><Filter>Source</Filter></ClCompile>
     <ClCompile Include="Source/ObjLoader.cpp"><Filter>Source</Filter></ClCompile>
     <ClCompile Include="../ModelImport/Gltf.cpp"><Filter>Source</Filter></ClCompile>
     <ClCompile Include="..\ThirdParty\Generated/glad/src/gl.c"><Filter>Generated\GLAD\Source</Filter></ClCompile>
@@ -77,6 +78,7 @@
     <ClInclude Include="Include/SceneYaml.h"><Filter>Header</Filter></ClInclude>
     <ClInclude Include="Include/Renderer.h"><Filter>Header</Filter></ClInclude>
     <ClInclude Include="Include/ComputeRenderer.h"><Filter>Header</Filter></ClInclude>
+    <ClInclude Include="Include/ShaderFiles.h"><Filter>Header</Filter></ClInclude>
     <ClInclude Include="Include/EditorApp.h"><Filter>Header</Filter></ClInclude>
     <ClInclude Include="Include/ObjLoader.h"><Filter>Header</Filter></ClInclude>
     <ClInclude Include="../ModelImport/Model.h"><Filter>Header</Filter></ClInclude>
@@ -92,12 +94,22 @@
     <ClInclude Include="..\ThirdParty/yaml-cpp/include/yaml-cpp/yaml.h"><Filter>ThirdParty\yaml-cpp\Header</Filter></ClInclude>
   </ItemGroup>
   <ItemGroup>
+    <None Include="Shaders\OpenGL\Raster.vert"><Filter>Shader\OpenGL</Filter></None>
+    <None Include="Shaders\OpenGL\Raster.frag"><Filter>Shader\OpenGL</Filter></None>
+    <None Include="Shaders\OpenGL\RayTrace.comp"><Filter>Shader\OpenGL</Filter></None>
+    <None Include="Shaders\DX12\Raster.hlsl"><Filter>Shader\DX12</Filter></None>
+    <None Include="Shaders\DX12\RayTrace.hlsl"><Filter>Shader\DX12</Filter></None>
+  </ItemGroup>
+  <ItemGroup>
     <Filter Include="Generated"><UniqueIdentifier>{00000001-0000-0000-0000-000000000000}</UniqueIdentifier></Filter>
     <Filter Include="Generated\GLAD"><UniqueIdentifier>{00000002-0000-0000-0000-000000000000}</UniqueIdentifier></Filter>
     <Filter Include="Generated\GLAD\Header"><UniqueIdentifier>{00000003-0000-0000-0000-000000000000}</UniqueIdentifier></Filter>
     <Filter Include="Generated\GLAD\Source"><UniqueIdentifier>{00000004-0000-0000-0000-000000000000}</UniqueIdentifier></Filter>
     <Filter Include="Header"><UniqueIdentifier>{00000005-0000-0000-0000-000000000000}</UniqueIdentifier></Filter>
     <Filter Include="Source"><UniqueIdentifier>{00000006-0000-0000-0000-000000000000}</UniqueIdentifier></Filter>
+    <Filter Include="Shader"><UniqueIdentifier>{00000014-0000-0000-0000-000000000000}</UniqueIdentifier></Filter>
+    <Filter Include="Shader\OpenGL"><UniqueIdentifier>{00000015-0000-0000-0000-000000000000}</UniqueIdentifier></Filter>
+    <Filter Include="Shader\DX12"><UniqueIdentifier>{00000016-0000-0000-0000-000000000000}</UniqueIdentifier></Filter>
     <Filter Include="ThirdParty"><UniqueIdentifier>{00000007-0000-0000-0000-000000000000}</UniqueIdentifier></Filter>
     <Filter Include="ThirdParty\Dear ImGui"><UniqueIdentifier>{00000008-0000-0000-0000-000000000000}</UniqueIdentifier></Filter>
     <Filter Include="ThirdParty\Dear ImGui\Header"><UniqueIdentifier>{00000009-0000-0000-0000-000000000000}</UniqueIdentifier></Filter>

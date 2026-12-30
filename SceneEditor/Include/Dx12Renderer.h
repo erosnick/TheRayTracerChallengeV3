@@ -1,13 +1,13 @@
 #pragma once
 
 #include <array>
+#include <filesystem>
 #include <cstdint>
 #include <string>
 #include <unordered_map>
 #include <vector>
 
 #include <d3d12.h>
-#include <d3dcompiler.h>
 #include <dxcapi.h>
 #include <dxgi1_6.h>
 #include <glad/gl.h>
@@ -39,7 +39,7 @@ namespace scene_editor
     private:
         struct Vertex
         {
-            // 顶点布局必须与 kRasterShader 的 POSITION/NORMAL 输入一致。
+            // 顶点布局与 Raster.hlsl 的 POSITION/NORMAL 输入一致。
             glm::vec3 position;
             glm::vec3 normal;
         };
@@ -72,10 +72,9 @@ namespace scene_editor
         bool CreateBuffer(const void* data, UINT64 size,
                           Microsoft::WRL::ComPtr<ID3D12Resource>& buffer,
                           std::string& error);
-        bool Compile(const char* source, const char* entry, const char* target,
-                     Microsoft::WRL::ComPtr<ID3DBlob>& bytecode, std::string& error);
-        bool CompileRayLibrary(Microsoft::WRL::ComPtr<IDxcBlob>& library,
-                               std::string& error);
+        bool Compile(const wchar_t* relative, const wchar_t* entry, const wchar_t* target,
+                     Microsoft::WRL::ComPtr<IDxcBlob>& bytecode, std::string& error);
+        bool LoadDxc(std::string& error);
         bool CreateRayResources(std::string& error);
         bool BuildRayScene(const Scene& scene, std::string& error);
         void RenderRay(const Scene& scene, const Camera& camera);
@@ -90,6 +89,9 @@ namespace scene_editor
 
         bool rayTracing_ = false;
         bool rayTracingSupported_ = false;
+        HMODULE dxcModule_ = nullptr;
+        std::filesystem::file_time_type rasterStamp_{};
+        std::filesystem::file_time_type rayStamp_{};
         int width_ = 0;
         int height_ = 0;
         GLuint displayTexture_ = 0;

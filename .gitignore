@@ -66,6 +66,7 @@ DocumentLayout.backup.json
 [Bb]uild/
 [Bb]uild-*/
 cmake-build-*/
+/x64/*/Shaders/
 
 # CMake generated files
 CMakeFiles/

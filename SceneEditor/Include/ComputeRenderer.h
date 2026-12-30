@@ -1,5 +1,6 @@
 #pragma once
 
+#include <filesystem>
 #include <string>
 #include <vector>
 
@@ -46,9 +47,10 @@ namespace scene_editor
         };
 
         bool CreateProgram(std::string& error);
-        bool Compile(GLuint shader, std::string& error);
+        bool Compile(GLuint shader, const std::string& source, std::string& error);
 
         GLuint program_ = 0;
+        std::filesystem::file_time_type shaderStamp_{};
         GLuint objectBuffer_ = 0;
         GLuint triangleBuffer_ = 0;
         GLuint output_ = 0;

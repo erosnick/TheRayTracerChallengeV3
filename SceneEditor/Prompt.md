@@ -1690,3 +1690,27 @@ DX12 网格复用平面几何与常量布局，eye.w 标记网格绘制。单独
 在 File 菜单加入 New Scene、Open Scene、Save、Save As，快捷键标注与现有 Ctrl+S / Ctrl+Shift+S 一致。调用现有处理函数，因此未保存提示、打开和保存行为保持不变。工具栏及 Import 子菜单保留。
 
 **验证**　VS18 Release x64 全解决方案构建通过。未进行界面点击验收。
+
+### 74 · 2026-12-30 · 外置 Shader 与 Debug 热重载
+
+> 现在 shader 文件是内嵌在源码中的，更符合现代游戏引擎渲染器的做法是什么，给出建议
+>
+> 先实现1,2步，将第3步列入备忘。
+
+**范围**　四种 GPU 路径从 exe 旁 `Shaders` 加载源码。Debug 文件变化后编译候选管线，成功替换，失败保留旧管线。DX12 Raster 使用 DXC / SM6。MSBuild 复制 Shader 文件。
+
+**实施**　GL Raster、GLSL Compute、DX12 Raster 和 DXR 源码移至 `SceneEditor/Shaders`。新增 exe 相对路径加载器。GL 与 DXC 均使用候选程序或状态对象，成功后再交换。移除未再使用的 `d3dcompiler.lib`。
+
+**验证**　VS18 Debug x64 和 Release x64 SceneEditor 构建、Release 全解决方案构建通过。Chapter1～11 的 11 套 RunTest 全通过。RTX 2060 离屏探针验证四种 GPU 路径读取外置源码并渲染。目视检查发现 Compute 重建时漏设 `uResolution`，现已补回。Debug 探针对四条路径分别注入编译错误、确认旧管线继续输出，再恢复源码并确认重载成功。解决方案 RunTest 构建因 SceneEditor 未配置 RunTest 映射而失败，章节测试已单独运行通过。
+
+**备忘**　发布阶段预编译 Shader，并加入编译缓存。
+
+#### 74.1 · 修正 Compute 工作组尺寸
+
+复核发现外置 Shader 后未再读取 GLSL 实际工作组尺寸，默认值为 1×1，导致每像素多派发 64 倍 invocation。恢复 `GL_COMPUTE_WORK_GROUP_SIZE` 查询。相同 360×560 基准由约 250 ms 降至 7.37 ms/帧；PBR 分支为 6.53 ms/帧。Debug/Release 构建通过。
+
+#### 74.2 · 提交验收
+
+> 推送完成的部分
+
+Release 全解决方案复建通过。四 GPU 与 CPU 出图已目视复核，图像保存在 `E:/Temp/User/RTC-gltf-merge/external-shaders-five-paths.png`。提交包含外置 Shader、Debug 热重载、DXC/SM6 和 Compute 工作组修复。原有场景与 IDE 文件不提交。
