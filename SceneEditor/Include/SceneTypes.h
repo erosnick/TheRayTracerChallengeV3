@@ -138,6 +138,8 @@ namespace scene_editor
         glm::vec3 intensity_{1.0f};
     };
 
+    struct ObjMeshData;
+
     class SceneObject
     {
     public:
@@ -160,13 +162,10 @@ namespace scene_editor
         void SetPart(const std::string& path, std::size_t index, const model::Parts& parts);
         std::size_t PartIndex() const;
         const std::shared_ptr<const model::Part>& Geometry() const;
-        std::string& ModelPath();
+        void SetObj(const std::string& path, const ObjMeshData& data);
         const std::string& ModelPath() const;
-        std::vector<glm::vec3>& MeshPositions();
         const std::vector<glm::vec3>& MeshPositions() const;
-        std::vector<glm::vec3>& MeshNormals();
         const std::vector<glm::vec3>& MeshNormals() const;
-        std::vector<std::uint32_t>& MeshIndices();
         const std::vector<std::uint32_t>& MeshIndices() const;
 
     private:

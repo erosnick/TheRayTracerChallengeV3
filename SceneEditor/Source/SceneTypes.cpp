@@ -1,4 +1,5 @@
 #include "SceneTypes.h"
+#include "ObjLoader.h"
 
 #include <algorithm>
 #include <cmath>
@@ -152,13 +153,28 @@ namespace scene_editor
     std::size_t SceneObject::PartIndex() const { return partIndex_; }
     const std::shared_ptr<const model::Part>& SceneObject::Geometry() const { return geometry_; }
 
-    std::string& SceneObject::ModelPath() { return modelPath_; }
+    void SceneObject::SetObj(const std::string& path, const ObjMeshData& data)
+    {
+        // OBJ 独占数组，glTF 共享部件，对外统一只读。
+        geometry_.reset();
+        partIndex_ = 0;
+        modelPath_ = path;
+        material_ = data.material;
+        meshPositions_.clear();
+        meshNormals_.clear();
+        meshPositions_.reserve(data.vertices.size());
+        meshNormals_.reserve(data.vertices.size());
+        for (const auto& vertex : data.vertices)
+        {
+            meshPositions_.push_back(vertex.position);
+            meshNormals_.push_back(vertex.normal);
+        }
+        meshIndices_ = data.indices;
+    }
+
     const std::string& SceneObject::ModelPath() const { return modelPath_; }
-    std::vector<glm::vec3>& SceneObject::MeshPositions() { return meshPositions_; }
     const std::vector<glm::vec3>& SceneObject::MeshPositions() const { return geometry_ ? geometry_->positions : meshPositions_; }
-    std::vector<glm::vec3>& SceneObject::MeshNormals() { return meshNormals_; }
     const std::vector<glm::vec3>& SceneObject::MeshNormals() const { return geometry_ ? geometry_->normals : meshNormals_; }
-    std::vector<std::uint32_t>& SceneObject::MeshIndices() { return meshIndices_; }
     const std::vector<std::uint32_t>& SceneObject::MeshIndices() const { return geometry_ ? geometry_->indices : meshIndices_; }
 
     glm::vec3& Camera::Position() { return position_; }

@@ -1665,3 +1665,8 @@ DX12 网格复用平面几何与常量布局，eye.w 标记网格绘制。单独
 **出图**　E:/Temp/User/RTC-gltf-merge/five-paths.png 为四 GPU 与 CPU 对比，grid-parity.png 验证网格及下方物体不被网格遮挡，均已目视检查。空场景网格 GL/DX12 最大通道差 1/255，平均差 0.00179/255。探针、日志与原始 PPM 同目录。
 
 **边界**　Windows 界面自动化包 @oai/sky 缺失，未操作编辑器文件对话框或工具栏。glTF 沿用无纹理、无动画范围，DXR 仍使用全局 AABB 与线性遍历。CPU OBJ 沿用 MTL 优先。原有场景、Test.yaml、IDE 状态不提交，合并前备份保留。
+
+
+#### 71.1 · 只读几何访问复核
+
+复核发现 OBJ 可写访问器与 glTF 只读访问器重载返回不同数组。改为 SetObj 负责 OBJ 导入，所有 MeshPositions/MeshNormals/MeshIndices 统一只读，不改变字段可见性。探针补充非 const 对象读取 glTF 顶点检查。Release、四 GPU 与 OBJ 缓存回归通过，自制 GLB 与 glTF 的几何和材质一致。已有 CPU 与章节测试不受影响。

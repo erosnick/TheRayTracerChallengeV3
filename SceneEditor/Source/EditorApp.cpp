@@ -1237,16 +1237,7 @@ namespace scene_editor
         }
 
         auto& object = scene_.Add(ObjectType::Mesh);
-        object.ModelPath() = path.string();
-        object.Material() = data.material;
-        object.MeshPositions().reserve(data.vertices.size());
-        object.MeshNormals().reserve(data.vertices.size());
-        for (const auto& vertex : data.vertices)
-        {
-            object.MeshPositions().push_back(vertex.position);
-            object.MeshNormals().push_back(vertex.normal);
-        }
-        object.MeshIndices() = std::move(data.indices);
+        object.SetObj(path.string(), data);
         status_ = "Added OBJ " + path.filename().string();
         return true;
     }

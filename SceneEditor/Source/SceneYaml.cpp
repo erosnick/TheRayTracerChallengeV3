@@ -330,16 +330,7 @@ namespace scene_editor
                 {
                     throw YAML::RepresentationException(node.Mark(), loadError);
                 }
-                object.ModelPath() = std::filesystem::absolute(basePath / model).lexically_normal().string();
-                object.Material() = data.material;
-                object.MeshPositions().reserve(data.vertices.size());
-                object.MeshNormals().reserve(data.vertices.size());
-                for (const auto& vertex : data.vertices)
-                {
-                    object.MeshPositions().push_back(vertex.position);
-                    object.MeshNormals().push_back(vertex.normal);
-                }
-                object.MeshIndices() = std::move(data.indices);
+                object.SetObj(std::filesystem::absolute(basePath / model).lexically_normal().string(), data);
             }
             ReadProperties(node, scene, object);
         }
