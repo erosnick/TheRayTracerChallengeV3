@@ -1670,3 +1670,23 @@ DX12 网格复用平面几何与常量布局，eye.w 标记网格绘制。单独
 #### 71.1 · 只读几何访问复核
 
 复核发现 OBJ 可写访问器与 glTF 只读访问器重载返回不同数组。改为 SetObj 负责 OBJ 导入，所有 MeshPositions/MeshNormals/MeshIndices 统一只读，不改变字段可见性。探针补充非 const 对象读取 glTF 顶点检查。Release、四 GPU 与 OBJ 缓存回归通过，自制 GLB 与 glTF 的几何和材质一致。已有 CPU 与章节测试不受影响。
+
+
+### 72 · 2026-12-30 · 添加模型导入菜单
+
+> +OBJ和+GLTF按钮能加个File->Import菜单项吗
+>
+> 确认保留工具栏按钮，并新增 `File > Import > OBJ...` 与 `glTF...`。
+
+在编辑器主窗口增加菜单栏，菜单项复用原有 Windows 文件选择器和 OBJ/glTF 加载逻辑。工具栏保持不变。
+
+**验证**　Release x64 全解决方案构建通过。未操作文件选择器，Computer Use 组件不可用。
+
+
+### 73 · 2026-12-30 · 补齐 File 场景操作
+
+> 菜单项也新增上面的按钮
+
+在 File 菜单加入 New Scene、Open Scene、Save、Save As，快捷键标注与现有 Ctrl+S / Ctrl+Shift+S 一致。调用现有处理函数，因此未保存提示、打开和保存行为保持不变。工具栏及 Import 子菜单保留。
+
+**验证**　VS18 Release x64 全解决方案构建通过。未进行界面点击验收。

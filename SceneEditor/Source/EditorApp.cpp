@@ -378,7 +378,8 @@ namespace scene_editor
             | ImGuiWindowFlags_NoMove
             | ImGuiWindowFlags_NoBringToFrontOnFocus
             | ImGuiWindowFlags_NoNavFocus
-            | ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoScrollbar;
+            | ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoScrollbar
+            | ImGuiWindowFlags_MenuBar;
         ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
         ImGui::Begin("EditorDockSpace", nullptr, hostFlags);
         ImGui::PopStyleVar();
@@ -387,6 +388,44 @@ namespace scene_editor
         {
             closeRequested_ = false;
             AskClose();
+        }
+
+        if (ImGui::BeginMenuBar())
+        {
+            if (ImGui::BeginMenu("File"))
+            {
+                if (ImGui::MenuItem("New Scene"))
+                {
+                    AskNewScene();
+                }
+                if (ImGui::MenuItem("Open Scene"))
+                {
+                    AskOpenScene();
+                }
+                if (ImGui::MenuItem("Save", "Ctrl+S"))
+                {
+                    SaveScene();
+                }
+                if (ImGui::MenuItem("Save As", "Ctrl+Shift+S"))
+                {
+                    SceneFile(true);
+                }
+                ImGui::Separator();
+                if (ImGui::BeginMenu("Import"))
+                {
+                    if (ImGui::MenuItem("OBJ..."))
+                    {
+                        ObjFile();
+                    }
+                    if (ImGui::MenuItem("glTF..."))
+                    {
+                        GltfFile();
+                    }
+                    ImGui::EndMenu();
+                }
+                ImGui::EndMenu();
+            }
+            ImGui::EndMenuBar();
         }
 
         DrawToolbar();
