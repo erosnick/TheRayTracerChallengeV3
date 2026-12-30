@@ -1,0 +1,18 @@
+version: 1
+camera:
+  horizontal_size: 1280
+  vertical_size: 720
+  field_of_view: 1.04719758
+  from: [0, 1, 7]
+  to: [0, 0, 0]
+  up: [0, 1, 0]
+light:
+  position: [-4, 6, 4]
+  intensity: [1, 1, 1]
+objects:
+  - type: obj
+    name: Test Cube OBJ
+    model: models/cube.obj
+    transform:
+      - translate: [0, 0, 0]
+      - scale: [1, 1, 1]

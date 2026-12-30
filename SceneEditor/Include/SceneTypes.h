@@ -25,7 +25,8 @@ namespace scene_editor
     {
         Sphere,
         Plane,
-        Cube
+        Cube,
+        Mesh
     };
 
     enum class PatternType
@@ -154,6 +155,14 @@ namespace scene_editor
         float Radius() const;
         glm::vec2& PlaneSize();
         const glm::vec2& PlaneSize() const;
+        std::string& ModelPath();
+        const std::string& ModelPath() const;
+        std::vector<glm::vec3>& MeshPositions();
+        const std::vector<glm::vec3>& MeshPositions() const;
+        std::vector<glm::vec3>& MeshNormals();
+        const std::vector<glm::vec3>& MeshNormals() const;
+        std::vector<std::uint32_t>& MeshIndices();
+        const std::vector<std::uint32_t>& MeshIndices() const;
 
     private:
         friend class Scene;
@@ -165,6 +174,10 @@ namespace scene_editor
         SurfaceMaterial material_;
         float radius_ = 1.0f;
         glm::vec2 planeSize_{20.0f, 20.0f};
+        std::string modelPath_;
+        std::vector<glm::vec3> meshPositions_;
+        std::vector<glm::vec3> meshNormals_;
+        std::vector<std::uint32_t> meshIndices_;
     };
 
     class Camera

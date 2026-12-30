@@ -246,7 +246,37 @@ Intersections Plane::localIntersect(const Ray& local) const
 
 Tuple Triangle::localNormalAt(const Tuple&) const
 {
-    return cross(c_ - a_, b_ - a_);
+    return cross(b_ - a_, c_ - a_);
+}
+
+Intersections Triangle::localIntersect(const Ray& ray) const
+{
+    constexpr double epsilon = detail::epsilon;
+    const Tuple edge1 = b_ - a_;
+    const Tuple edge2 = c_ - a_;
+    const Tuple directionCross = cross(ray.direction(), edge2);
+    const double determinant = dot(edge1, directionCross);
+    if (std::abs(determinant) < epsilon)
+    {
+        return {};
+    }
+
+    const double inverse = 1.0 / determinant;
+    const Tuple originDelta = ray.origin() - a_;
+    const double u = inverse * dot(originDelta, directionCross);
+    if (u < 0.0 || u > 1.0)
+    {
+        return {};
+    }
+
+    const Tuple originCross = cross(originDelta, edge1);
+    const double v = inverse * dot(ray.direction(), originCross);
+    if (v < 0.0 || u + v > 1.0)
+    {
+        return {};
+    }
+
+    return {{inverse * dot(edge2, originCross), *this}};
 }
 
 Tuple TestShape::localNormalAt(const Tuple& localPoint) const

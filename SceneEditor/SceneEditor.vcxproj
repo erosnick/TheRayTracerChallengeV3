@@ -30,7 +30,7 @@
       <MultiProcessorCompilation>true</MultiProcessorCompilation>
       <SDLCheck>true</SDLCheck>
       <AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions>
-      <AdditionalIncludeDirectories>$(ProjectDir);$(ProjectDir)..\ThirdParty\Generated\glad\include;$(ProjectDir)Include;$(ProjectDir)..\ThirdParty\glfw\include;$(ProjectDir)..\ThirdParty\glfw\src;$(ProjectDir)..\ThirdParty\glm;$(ProjectDir)..\ThirdParty\imgui;$(ProjectDir)..\ThirdParty\imgui\backends;$(ProjectDir)..\ThirdParty\ImGuizmo\src;$(ProjectDir)..\ThirdParty\yaml-cpp\include;$(ProjectDir)..\ThirdParty\yaml-cpp\src;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>$(ProjectDir);$(ProjectDir)..\ThirdParty\Generated\glad\include;$(ProjectDir)Include;$(ProjectDir)..\ThirdParty\glfw\include;$(ProjectDir)..\ThirdParty\glfw\src;$(ProjectDir)..\ThirdParty\glm;$(ProjectDir)..\ThirdParty\imgui;$(ProjectDir)..\ThirdParty\imgui\backends;$(ProjectDir)..\ThirdParty\ImGuizmo\src;$(ProjectDir)..\ThirdParty\yaml-cpp\include;$(ProjectDir)..\ThirdParty\yaml-cpp\src;$(ProjectDir)..\ThirdParty\fast_obj;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <PreprocessorDefinitions>_CRT_SECURE_NO_WARNINGS;_GLFW_WIN32;YAML_CPP_STATIC_DEFINE;UNICODE;_UNICODE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <ConformanceMode>true</ConformanceMode>
       <LanguageStandard>stdcpp20</LanguageStandard>
@@ -54,6 +54,7 @@
     <ClCompile Include="Source/ComputeRenderer.cpp" />
     <ClCompile Include="Source/Rhi.cpp" />
     <ClCompile Include="Source/Dx12Renderer.cpp" />
+    <ClCompile Include="Source/ObjLoader.cpp" />
     <ClCompile Include="..\ThirdParty\Generated/glad/src/gl.c" />
     <ClCompile Include="..\ThirdParty/imgui/imgui.cpp" />
     <ClCompile Include="..\ThirdParty/imgui/imgui_draw.cpp" />
@@ -125,6 +126,7 @@
     <ClInclude Include="Include/Rhi.h" />
     <ClInclude Include="Include/Dx12Renderer.h" />
     <ClInclude Include="Include/EditorApp.h" />
+    <ClInclude Include="Include/ObjLoader.h" />
     <ClInclude Include="..\ThirdParty\Generated/glad/include/glad/gl.h" />
     <ClInclude Include="..\ThirdParty\Generated/glad/include/KHR/khrplatform.h" />
     <ClInclude Include="..\ThirdParty/imgui/imgui.h" />

@@ -1577,3 +1577,53 @@ extId`。
 **验证**　Release x64 构建通过，0 个错误，1 个 MSB8029 临时输出目录警告。启动和关闭正常。OpenGL + GLSL 组合截图确认两个标签和 FPS 正常，截图位于 `E:/Temp/User/SceneEditor-PathOverlay/viewport-paths.png`。另两组标签由已应用的后端枚举映射。
 
 **范围**　保留现有 FPS 计算与布局。
+
+### 65 · 2026-12-30 · OBJ 模型与三角形求交
+
+**实施**　从 `main` 创建 `obj-import` 分支并加入 `fast_obj` Git 子模块。SceneEditor 增加 OBJ 文件按钮、`Mesh` 对象、YAML `type: obj` 和模型材质读取。OpenGL Raster、GLSL Compute、DX12 Raster 与 DXR 增加 OBJ 三角形数据路径。CPU `Triangle` 使用 Möller–Trumbore 求交，Chapter7、Chapter9 和 Chapter11 加载器支持 OBJ/MTL 的基础颜色、环境、镜面、光泽、透明度和折射率。
+
+**测试资源**　新增 `SceneEditor/models/cube.obj`、`cube.mtl` 和 `obj_scene.yaml`。OBJ 场景可由 Chapter7、Chapter9、Chapter11 加载并渲染。
+
+**验证**　SceneEditor、Chapter5、Chapter7、Chapter9、Chapter11 Release 构建通过。Chapter5 RunTest 通过 109 条断言，Chapter9 RunTest 通过 24 条断言。Chapter7、Chapter9、Chapter11 OBJ 场景渲染正常退出。GLSL 与 HLSL Shader 编译通过。SceneEditor 启动保持运行。
+
+**限制**　当前 SceneEditor 将 OBJ 作为单个 Mesh 对象，使用第一个 MTL 材质，CPU 加载器按面读取材质。纹理、平滑组和切线未加入。DXR 继续使用全局 AABB 和线性对象遍历。
+
+### 66 · 2026-12-30 · 初始化 OBJ 依赖
+
+> obj分支编译找不到fast_obj
+
+**分析与处理**　obj-import 已登记 fast_obj 子模块，但本地未初始化，头文件缺失。执行 git submodule update --init --recursive -- ThirdParty/fast_obj，检出分支锁定版本 d620667f10a548dee94dbc8c144bb22f79162176。无需修改包含路径或源代码。
+
+**验证**　VS18 Release x64 全解决方案构建通过，0 个警告、0 个错误。日志位于 E:/Temp/User/obj-import-release.log。本次未进行运行或渲染验收，未提交。
+
+### 67 · 2026-12-30 · 修复新建场景后的 OBJ 网格缓存
+
+> 加载cube.obj，New Scene，Discard，之后再加载cornell_box.obj，会出问题
+
+**分析**　New Scene 将对象 ID 重置为 1，OpenGL Raster 与 DX12 Raster 仍按旧 ID 命中 GPU 网格。GLSL 与 DXR 每帧读取当前三角形，所以出现视口不一致。
+
+**实施**　两条光栅路径清理已删除或非 Mesh 对象的缓存，并记录模型路径。相同 ID 的模型路径变化时释放旧资源并重建网格。未改动场景 ID、材质或光追算法。
+
+**验证**　Release x64 全解决方案构建通过。RTX 2060 离屏探针先复现两条光栅路径失败，再验证修复后四条 GPU 路径的新建空场景后导入、直接替换模型、重复帧、快照恢复及删除恢复。两条光栅与独立首次加载参考图的差异由各 100906 像素降至 0，GLSL/DXR 输出无变化。比较图位于 E:/Temp/User/RTC-obj-cache/obj-cache-before-after.png，探针同目录。测试将 Cornell 模型缩放为 0.01 并调整测试相机以完整取景，未修改原模型和默认导入变换。
+
+**边界**　未手动操作 New Scene/Discard 对话框，探针复现其场景重置与渲染过程。CPU 路径未修改或重测。未提交或推送，原有本地改动保留。
+
+### 68 · 2026-12-30 · 排查缩放后的 Cornell Box 黑色区域
+
+> 用户提供 codex-clipboard-088e7779-574a-4380-8a7b-4aedfdc0210f.png，Scale 三轴为 0.001，光追内部全黑。
+
+**分析**　排除了缩放未应用和背面剔除差异。模型缩放后尺寸约 0.56，默认点光源 (-6, 9, 6) 位于盒外，被顶板与墙壁遮挡。材质 Ambient 为 0。光栅无阴影，光追有阴影，因而内部显示不同。
+
+**验证**　RTX 2060 离屏测试在相同模型、0.001 缩放和固定相机下复现差异。仅将测试灯光移至 (0.278, 0.50, 0.278)，GLSL 内部恢复可见，变化 69203 像素。对比图位于 E:/Temp/User/RTC-obj-cache/cornell-light-comparison.png。四条 GPU 路径的加载顺序回归仍通过。
+
+**发现与边界**　模型引用 cornell_box.mtl，但同目录缺少该文件。SceneEditor 当前仍将整个 OBJ 使用首个材质。未修改源代码、用户场景、模型或灯光设置，未提交。
+
+### 69 · 2026-12-30 · 合并 OBJ 到主干
+
+> 推送目前的成果，然后合并到main
+
+**方案与实施**　先提交并推送 obj-import 的缓存修复，再以合并提交整合到 main。保留 PBR、材质预设、解析立方体、路径标签和 OBJ 三角形。GPU 类型编号区分 Cube 与 Mesh。合并 CPU 加载器的立方体分支、OBJ 分支和 PBR 字段。初始化 Mesh 拾取的未命中距离，避免读取未初始化值。保留双方开发记录，OBJ 记录续编为 65～68。cube.obj 原先被全局 *.obj 忽略，本次明确加入测试资源。
+
+**验证**　VS18 Release x64 全解决方案构建通过。Chapter5～11 RunTest 全通过，共 156 用例、390 断言，其中新增 OBJ 三角形和解析立方体的 PBR 联合加载检查。RTX 2060 四条 GPU 路径通过网格缓存重置、模型替换、快照恢复及删除恢复检查。六预设、Pattern 保留、YAML 往返检查通过。混合场景验证 Plane、Cube、Mesh、Sphere、PBR、立方体和网格拾取及拾取未命中。立方体 Cornell 场景在三种分辨率、四条 GPU 路径的输出与合并前逐像素一致。Chapter11 完成 OBJ、立方体 Cornell、PBR 预设和混合场景的 320×240 CPU 渲染；Chapter7 完成不含平面的混合场景渲染。
+
+**验收与边界**　五路径离屏对比图位于 E:/Temp/User/RTC-obj-merge/merged-five-paths.png，探针及其他输出在同目录。保留原有横屏视角差异、光栅无阴影及 CPU OBJ 优先采用 MTL 参数的行为，尚未实现五路径逐像素一致。未手动操作确认框。原有本地场景、IDE 状态与 cgltf 目录不提交，暂存副本保留。

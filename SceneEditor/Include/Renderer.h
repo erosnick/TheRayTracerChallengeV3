@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <string>
+#include <unordered_map>
 
 #include <glad/gl.h>
 #include <glm/mat4x4.hpp>
@@ -31,6 +32,7 @@ namespace scene_editor
 
         struct Mesh
         {
+            std::string modelPath;
             GLuint vao = 0;
             GLuint vbo = 0;
             GLuint ebo = 0;
@@ -39,6 +41,7 @@ namespace scene_editor
 
         bool CreateShader(std::string& error);
         bool CreateMeshes();
+        bool CreateObjectMesh(const SceneObject& object, Mesh& mesh);
         bool CreateFramebuffer(int width, int height, std::string& error);
         bool Compile(GLuint shader, const char* source, std::string& error);
         void DeleteFramebuffer();
@@ -80,6 +83,7 @@ namespace scene_editor
         Mesh sphere_;
         Mesh plane_;
         Mesh cube_;
+        std::unordered_map<std::uint64_t, Mesh> objectMeshes_;
         GLuint colorTexture_ = 0;
         GLuint depthBuffer_ = 0;
         GLuint framebuffer_ = 0;

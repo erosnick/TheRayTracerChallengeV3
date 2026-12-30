@@ -1,4 +1,5 @@
 #include "SceneYaml.h"
+#include "ObjLoader.h"
 
 #include <algorithm>
 #include <cmath>
@@ -20,6 +21,7 @@ namespace scene_editor
         constexpr char kSphere[] = "sphere";
         constexpr char kPlane[] = "plane";
         constexpr char kCube[] = "cube";
+        constexpr char kObj[] = "obj";
         constexpr char kTranslate[] = "translate";
         constexpr char kScale[] = "scale";
         constexpr const char* kRotations[] = {"rotate_x", "rotate_y", "rotate_z"};
@@ -96,10 +98,11 @@ namespace scene_editor
         YAML::Node WriteObject(const SceneObject& object)
         {
             const bool sphere = object.Type() == ObjectType::Sphere;
+            const bool mesh = object.Type() == ObjectType::Mesh;
             const bool cube = object.Type() == ObjectType::Cube;
             const auto& material = object.Material();
             YAML::Node node;
-            node["type"] = sphere ? kSphere : cube ? kCube : kPlane;
+            node["type"] = sphere ? kSphere : cube ? kCube : mesh ? kObj : kPlane;
             node["name"] = object.Name();
             node["visible"] = object.Visible();
             node["color"] = Vector(material.Color());
@@ -139,6 +142,10 @@ namespace scene_editor
                 // Chapter 8 renders a unit sphere. Keep its effective scale in the operation list.
                 node["radius"] = object.Radius();
                 scale *= object.Radius();
+            }
+            else if (mesh)
+            {
+                node["model"] = object.ModelPath();
             }
             else if (!cube)
             {
@@ -264,18 +271,20 @@ namespace scene_editor
             pattern.Enabled() = true;
         }
 
-        void ReadObject(const YAML::Node& node, Scene& scene)
+        void ReadObject(const YAML::Node& node, Scene& scene,
+                        const std::filesystem::path& basePath)
         {
             const auto type = node["type"].as<std::string>();
             const bool sphere = type == kSphere || type == "Sphere";
             const bool cube = type == kCube || type == "Cube";
-            if (!sphere && !cube && type != kPlane && type != "Plane")
+            const bool mesh = type == kObj || type == "mesh" || type == "OBJ";
+            if (!sphere && !cube && !mesh && type != kPlane && type != "Plane")
             {
                 throw YAML::RepresentationException(node.Mark(), "Unknown object " + type);
             }
 
             auto& object = scene.Add(sphere ? ObjectType::Sphere
-                : cube ? ObjectType::Cube : ObjectType::Plane);
+                : cube ? ObjectType::Cube : mesh ? ObjectType::Mesh : ObjectType::Plane);
             if (const auto name = node["name"])
             {
                 const auto value = name.as<std::string>();
@@ -287,6 +296,30 @@ namespace scene_editor
             object.Visible() = node["visible"].as<bool>(true);
             Read(node["radius"], object.Radius());
             Read(node["size"], object.PlaneSize());
+            if (mesh)
+            {
+                const auto model = node["model"].as<std::string>("");
+                if (model.empty())
+                {
+                    throw YAML::RepresentationException(node.Mark(), "OBJ requires model");
+                }
+                ObjMeshData data;
+                std::string loadError;
+                if (!LoadObj(basePath / model, data, loadError))
+                {
+                    throw YAML::RepresentationException(node.Mark(), loadError);
+                }
+                object.ModelPath() = model;
+                object.Material() = data.material;
+                object.MeshPositions().reserve(data.vertices.size());
+                object.MeshNormals().reserve(data.vertices.size());
+                for (const auto& vertex : data.vertices)
+                {
+                    object.MeshPositions().push_back(vertex.position);
+                    object.MeshNormals().push_back(vertex.normal);
+                }
+                object.MeshIndices() = std::move(data.indices);
+            }
             if (object.Radius() <= 0.0f || glm::any(glm::lessThanEqual(object.PlaneSize(), glm::vec2(0))))
             {
                 throw YAML::RepresentationException(node.Mark(), "Invalid object dimensions");
@@ -452,7 +485,7 @@ namespace scene_editor
 
             for (const auto& node : root["objects"])
             {
-                ReadObject(node, loaded);
+                ReadObject(node, loaded, path.parent_path());
             }
             loaded.ClearSelection();
             scene = std::move(loaded);

@@ -320,6 +320,11 @@ void main()
         DeleteMesh(sphere_);
         DeleteMesh(plane_);
         DeleteMesh(cube_);
+        for (auto& [id, mesh] : objectMeshes_)
+        {
+            DeleteMesh(mesh);
+        }
+        objectMeshes_.clear();
         if (program_ != 0)
         {
             glDeleteProgram(program_);
@@ -344,6 +349,20 @@ void main()
 
     void Renderer::Render(const Scene& scene, const Camera& camera)
     {
+        // 新建场景或删除对象后释放旧网格，避免复用场景内 ID。
+        for (auto it = objectMeshes_.begin(); it != objectMeshes_.end();)
+        {
+            const auto* object = scene.Find(it->first);
+            if (object && object->Type() == ObjectType::Mesh)
+            {
+                ++it;
+                continue;
+            }
+
+            DeleteMesh(it->second);
+            it = objectMeshes_.erase(it);
+        }
+
         if (framebuffer_ == 0 || width_ <= 0 || height_ <= 0)
         {
             return;
@@ -454,8 +473,34 @@ void main()
                 }
 
                 const auto model = Model(object);
-                const auto& mesh = object.Type() == ObjectType::Sphere
-                    ? sphere_ : object.Type() == ObjectType::Plane ? plane_ : cube_;
+                const Mesh* mesh = nullptr;
+                if (object.Type() == ObjectType::Sphere)
+                {
+                    mesh = &sphere_;
+                }
+                else if (object.Type() == ObjectType::Plane)
+                {
+                    mesh = &plane_;
+                }
+                else if (object.Type() == ObjectType::Cube)
+                {
+                    mesh = &cube_;
+                }
+                else
+                {
+                    auto& cached = objectMeshes_[object.Id()];
+                    // 直接打开其他场景时，相同 ID 可能对应不同模型。
+                    if (cached.modelPath != object.ModelPath())
+                    {
+                        DeleteMesh(cached);
+                    }
+
+                    if (cached.vao == 0 && !CreateObjectMesh(object, cached))
+                    {
+                        return;
+                    }
+                    mesh = &cached;
+                }
                 const auto& material = object.Material();
                 glUniform4f(materialLocation_, material.Ambient(), material.Diffuse(), material.Specular(), material.Shininess());
                 glUniform4f(pbrLocation_, material.PbrEnabled() ? 1.0f : 0.0f,
@@ -491,8 +536,8 @@ void main()
                 glUniform1f(reflectiveLocation_, objectReflection || objectCubeReflection
                     ? material.Reflective() : 0.0f);
                 glUniform1i(selectedLocation_, !auxiliaryPass && object.Id() == scene.SelectedId());
-                glBindVertexArray(mesh.vao);
-                glDrawElements(GL_TRIANGLES, mesh.indexCount, GL_UNSIGNED_INT, nullptr);
+                glBindVertexArray(mesh->vao);
+                glDrawElements(GL_TRIANGLES, mesh->indexCount, GL_UNSIGNED_INT, nullptr);
             };
 
             for (const auto& object : scene.Objects())
@@ -636,7 +681,7 @@ void main()
             const glm::vec3 originLocal = inverseModel * glm::vec4(rayOrigin, 1.0f);
             // Leave the direction unnormalized so distances remain comparable across scales.
             const auto direction = glm::mat3(inverseModel) * rayDirection;
-            float distance;
+            float distance = -1.0f;
             if (object.Type() == ObjectType::Sphere)
             {
                 const float a = glm::dot(direction, direction);
@@ -667,7 +712,7 @@ void main()
                     continue;
                 }
             }
-            else
+            else if (object.Type() == ObjectType::Cube)
             {
                 const auto checkAxis = [](float origin, float direction)
                 {
@@ -692,6 +737,46 @@ void main()
                     continue;
                 }
                 distance = minimum >= 0.0f ? minimum : maximum;
+            }
+            else
+            {
+                for (std::size_t index = 0; index + 2 < object.MeshIndices().size(); index += 3)
+                {
+                    const auto readVertex = [&](std::size_t offset)
+                    {
+                        return object.MeshPositions()[object.MeshIndices()[offset]];
+                    };
+                    const glm::vec3 a = readVertex(index);
+                    const glm::vec3 b = readVertex(index + 1);
+                    const glm::vec3 c = readVertex(index + 2);
+                    const glm::vec3 edge1 = b - a;
+                    const glm::vec3 edge2 = c - a;
+                    const glm::vec3 crossDirection = glm::cross(direction, edge2);
+                    const float determinant = glm::dot(edge1, crossDirection);
+                    if (std::abs(determinant) <= kParallelEpsilon)
+                    {
+                        continue;
+                    }
+                    const float inverse = 1.0f / determinant;
+                    const glm::vec3 delta = originLocal - a;
+                    const float u = inverse * glm::dot(delta, crossDirection);
+                    if (u < 0.0f || u > 1.0f)
+                    {
+                        continue;
+                    }
+                    const glm::vec3 crossDelta = glm::cross(delta, edge1);
+                    const float v = inverse * glm::dot(direction, crossDelta);
+                    if (v < 0.0f || u + v > 1.0f)
+                    {
+                        continue;
+                    }
+                    const float candidate = inverse * glm::dot(edge2, crossDelta);
+                    if (candidate >= 0.0f && candidate <= bestDistance)
+                    {
+                        distance = candidate;
+                        bestDistance = candidate;
+                    }
+                }
             }
 
             if (distance >= 0.0f && distance <= bestDistance)
@@ -846,6 +931,48 @@ void main()
         createMesh(sphereVertices, sphereIndices, sphere_);
         createMesh(planeVertices, planeIndices, plane_);
         createMesh(cubeVertices, cubeIndices, cube_);
+        return true;
+    }
+
+    bool Renderer::CreateObjectMesh(const SceneObject& object, Mesh& mesh)
+    {
+        if (object.MeshPositions().empty() || object.MeshIndices().empty()
+            || object.MeshPositions().size() != object.MeshNormals().size())
+        {
+            return false;
+        }
+
+        std::vector<Vertex> vertices;
+        vertices.reserve(object.MeshPositions().size());
+        for (std::size_t index = 0; index < object.MeshPositions().size(); ++index)
+        {
+            vertices.push_back({object.MeshPositions()[index], object.MeshNormals()[index]});
+        }
+        const auto createMesh = [](const std::vector<Vertex>& values,
+                                   const std::vector<std::uint32_t>& indices, Mesh& target)
+        {
+            glGenVertexArrays(1, &target.vao);
+            glGenBuffers(1, &target.vbo);
+            glGenBuffers(1, &target.ebo);
+            glBindVertexArray(target.vao);
+            glBindBuffer(GL_ARRAY_BUFFER, target.vbo);
+            glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(values.size() * sizeof(Vertex)),
+                values.data(), GL_STATIC_DRAW);
+            glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, target.ebo);
+            glBufferData(GL_ELEMENT_ARRAY_BUFFER,
+                static_cast<GLsizeiptr>(indices.size() * sizeof(std::uint32_t)),
+                indices.data(), GL_STATIC_DRAW);
+            glEnableVertexAttribArray(0);
+            glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, sizeof(Vertex),
+                reinterpret_cast<void*>(offsetof(Vertex, position)));
+            glEnableVertexAttribArray(1);
+            glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, sizeof(Vertex),
+                reinterpret_cast<void*>(offsetof(Vertex, normal)));
+            glBindVertexArray(0);
+            target.indexCount = static_cast<GLsizei>(indices.size());
+        };
+        createMesh(vertices, object.MeshIndices(), mesh);
+        mesh.modelPath = object.ModelPath();
         return true;
     }
 

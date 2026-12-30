@@ -132,6 +132,14 @@ namespace scene_editor
     float SceneObject::Radius() const { return radius_; }
     glm::vec2& SceneObject::PlaneSize() { return planeSize_; }
     const glm::vec2& SceneObject::PlaneSize() const { return planeSize_; }
+    std::string& SceneObject::ModelPath() { return modelPath_; }
+    const std::string& SceneObject::ModelPath() const { return modelPath_; }
+    std::vector<glm::vec3>& SceneObject::MeshPositions() { return meshPositions_; }
+    const std::vector<glm::vec3>& SceneObject::MeshPositions() const { return meshPositions_; }
+    std::vector<glm::vec3>& SceneObject::MeshNormals() { return meshNormals_; }
+    const std::vector<glm::vec3>& SceneObject::MeshNormals() const { return meshNormals_; }
+    std::vector<std::uint32_t>& SceneObject::MeshIndices() { return meshIndices_; }
+    const std::vector<std::uint32_t>& SceneObject::MeshIndices() const { return meshIndices_; }
 
     glm::vec3& Camera::Position() { return position_; }
     glm::vec3& Camera::Target() { return target_; }
@@ -215,7 +223,8 @@ namespace scene_editor
             ? glm::vec3(0.75f, 0.32f, 0.18f)
             : type == ObjectType::Plane
                 ? glm::vec3(0.45f, 0.55f, 0.65f)
-                : glm::vec3(0.65f, 0.45f, 0.28f);
+                : type == ObjectType::Cube ? glm::vec3(0.65f, 0.45f, 0.28f)
+                : glm::vec3(0.72f, 0.72f, 0.72f);
         objects_.push_back(object);
         selectedId_ = object.id_;
         lightSelected_ = false;
@@ -308,7 +317,11 @@ namespace scene_editor
                 || !Same(currentMaterial.Pattern().GetTransform().Rotation(), savedMaterial.Pattern().GetTransform().Rotation())
                 || !Same(currentMaterial.Pattern().GetTransform().Scale(), savedMaterial.Pattern().GetTransform().Scale())
                 || current.radius_ != saved.radius_
-                || !Same(current.planeSize_, saved.planeSize_))
+                || !Same(current.planeSize_, saved.planeSize_)
+                || current.modelPath_ != saved.modelPath_
+                || current.meshPositions_ != saved.meshPositions_
+                || current.meshNormals_ != saved.meshNormals_
+                || current.meshIndices_ != saved.meshIndices_)
             {
                 return false;
             }
@@ -420,7 +433,7 @@ namespace scene_editor
         {
             return "Plane";
         }
-        return "Cube";
+        return type == ObjectType::Cube ? "Cube" : "OBJ";
     }
 
     const char* PatternTypeName(PatternType type)

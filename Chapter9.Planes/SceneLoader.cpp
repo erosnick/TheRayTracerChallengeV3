@@ -4,6 +4,11 @@
 #include "../Chapter10.Patterns/Patterns.h"
 
 #include <algorithm>
+#define _CRT_SECURE_NO_WARNINGS
+#pragma warning(disable: 4996)
+#define FAST_OBJ_IMPLEMENTATION
+#include "../ThirdParty/fast_obj/fast_obj.h"
+
 #include <cmath>
 #include <fstream>
 #include <memory>
@@ -31,6 +36,7 @@ struct PatternData
 struct ObjectData
 {
     std::string type = "sphere";
+    std::string model;
     Color color = Color(1, 1, 1);
     double ambient = 0.1;
     double diffuse = 0.9;
@@ -160,7 +166,11 @@ Matrix<4> transformStep(const std::string& key, const std::string& value)
 
 void applyObject(ObjectData& object, const std::string& key, const std::string& value)
 {
-    if (key == "color")
+    if (key == "model")
+    {
+        object.model = value;
+    }
+    else if (key == "color")
     {
         object.color = color(value);
     }
@@ -547,6 +557,57 @@ LoadedScene loadScene(const std::filesystem::path& path)
             cube.setMaterial(material);
             cube.setTransform(data.transform);
             scene.world.addObject(std::move(cube));
+            continue;
+        }
+
+        if (data.type == "obj" || data.type == "mesh")
+        {
+            const auto modelPath = path.parent_path() / data.model;
+            fastObjMesh* mesh = fast_obj_read(modelPath.string().c_str());
+            if (!mesh)
+            {
+                throw std::runtime_error("Unable to load OBJ: " + modelPath.string());
+            }
+            const auto materialForFace = [&](unsigned int face)
+            {
+                Material result = material;
+                if (mesh->material_count == 0 || mesh->face_materials[face] >= mesh->material_count)
+                {
+                    return result;
+                }
+                const auto& source = mesh->materials[mesh->face_materials[face]];
+                result.setColor(Color(source.Kd[0], source.Kd[1], source.Kd[2]));
+                result.setAmbient((source.Ka[0] + source.Ka[1] + source.Ka[2]) / 3.0);
+                result.setSpecular((source.Ks[0] + source.Ks[1] + source.Ks[2]) / 3.0);
+                result.setShininess(source.Ns);
+                result.setTransparency(1.0 - source.d);
+                result.setRefractiveIndex(source.Ni > 0.0 ? source.Ni : 1.0);
+                return result;
+            };
+            for (unsigned int face = 0, offset = 0; face < mesh->face_count; ++face)
+            {
+                const unsigned int count = mesh->face_vertices[face];
+                if (count >= 3)
+                {
+                    const auto makePoint = [&](unsigned int index)
+                    {
+                        return point(mesh->positions[index * 3], mesh->positions[index * 3 + 1],
+                            mesh->positions[index * 3 + 2]);
+                    };
+                    const auto first = mesh->indices[offset];
+                    for (unsigned int corner = 1; corner + 1 < count; ++corner)
+                    {
+                        const auto second = mesh->indices[offset + corner];
+                        const auto third = mesh->indices[offset + corner + 1];
+                        Triangle triangle(makePoint(first.p), makePoint(second.p), makePoint(third.p));
+                        triangle.setMaterial(materialForFace(face));
+                        triangle.setTransform(data.transform);
+                        scene.world.addObject(std::move(triangle));
+                    }
+                }
+                offset += count;
+            }
+            fast_obj_destroy(mesh);
             continue;
         }
 
