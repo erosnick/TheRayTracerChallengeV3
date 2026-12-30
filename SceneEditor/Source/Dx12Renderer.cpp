@@ -296,6 +296,39 @@ cbuffer CameraData : register(b0)
     float4 background;
 };
 
+bool CubeInterval(float3 origin, float3 direction, out float entry, out float exitDistance)
+{
+    const float extent = 1.0;
+    const float rayLimit = 1e30;
+    entry = -rayLimit;
+    exitDistance = rayLimit;
+    for (int axis = 0; axis < 3; ++axis)
+    {
+        const float start = origin[axis];
+        const float step = direction[axis];
+
+        // 平行时只判断起点是否落在这一轴的范围内，避免除以零。
+        if (step == 0.0)
+        {
+            if (abs(start) > extent)
+            {
+                return false;
+            }
+            continue;
+        }
+
+        const float first = (-extent - start) / step;
+        const float second = (extent - start) / step;
+        entry = max(entry, min(first, second));
+        exitDistance = min(exitDistance, max(first, second));
+        if (entry > exitDistance)
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
 bool IntersectObject(RayObject object, float3 origin, float3 direction,
                      out float distance, out float3 normal)
 {
@@ -339,14 +372,9 @@ bool IntersectObject(RayObject object, float3 origin, float3 direction,
     else if (object.typeData.x > 1.5)
     {
         // 立方体使用局部空间 [-1, 1] 的 slab 求交。
-        float3 inverseDirection = 1.0 / localDirection;
-        float3 first = (-1.0 - localOrigin) * inverseDirection;
-        float3 second = (1.0 - localOrigin) * inverseDirection;
-        float3 lower = min(first, second);
-        float3 upper = max(first, second);
-        float nearDistance = max(max(lower.x, lower.y), lower.z);
-        float farDistance = min(min(upper.x, upper.y), upper.z);
-        if (nearDistance <= farDistance)
+        float nearDistance;
+        float farDistance;
+        if (CubeInterval(localOrigin, localDirection, nearDistance, farDistance))
         {
             localDistance = nearDistance > 0.0001 ? nearDistance : farDistance;
             localPointTemp = localOrigin + localDirection * localDistance;
@@ -695,7 +723,9 @@ void RayGen()
     ray.TMin = 0.001;
     ray.TMax = 1000.0;
     TraceRay(Scene, RAY_FLAG_NONE, 0xff, 0, 1, 0, ray, payload);
-    Output[pixel] = payload.color;
+    // 在线性空间完成路径累加，写入显示纹理时与 GLSL 使用相同伽马。
+    const float gamma = 2.2;
+    Output[pixel] = float4(pow(saturate(payload.color.rgb), 1.0 / gamma), 1.0);
 }
 
 [shader("miss")]

@@ -152,6 +152,39 @@ vec3 patternAt(ObjectData object, vec3 worldPosition)
     return mod(cell, 2.0) == 0.0 ? object.patternA.rgb : object.patternB.rgb;
 }
 
+bool cubeInterval(vec3 origin, vec3 direction, out float entry, out float exitDistance)
+{
+    const float extent = 1.0;
+    const float rayLimit = 1e30;
+    entry = -rayLimit;
+    exitDistance = rayLimit;
+    for (int axis = 0; axis < 3; ++axis)
+    {
+        const float start = origin[axis];
+        const float step = direction[axis];
+
+        // 平行时只判断起点是否落在这一轴的范围内，避免除以零。
+        if (step == 0.0)
+        {
+            if (abs(start) > extent)
+            {
+                return false;
+            }
+            continue;
+        }
+
+        const float first = (-extent - start) / step;
+        const float second = (extent - start) / step;
+        entry = max(entry, min(first, second));
+        exitDistance = min(exitDistance, max(first, second));
+        if (entry > exitDistance)
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
 bool findHit(vec3 origin, vec3 direction, float maxDistance, out Hit closest)
 {
     bool found = false;
@@ -193,14 +226,9 @@ bool findHit(vec3 origin, vec3 direction, float maxDistance, out Hit closest)
         }
         else if (object.type.x == kCube)
         {
-            vec3 inverseDirection = 1.0 / localDirection;
-            vec3 first = (-1.0 - localOrigin) * inverseDirection;
-            vec3 second = (1.0 - localOrigin) * inverseDirection;
-            vec3 lower = min(first, second);
-            vec3 upper = max(first, second);
-            float nearDistance = max(max(lower.x, lower.y), lower.z);
-            float farDistance = min(min(upper.x, upper.y), upper.z);
-            if (nearDistance <= farDistance)
+            float nearDistance;
+            float farDistance;
+            if (cubeInterval(localOrigin, localDirection, nearDistance, farDistance))
             {
                 distance = nearDistance > kRayEpsilon ? nearDistance : farDistance;
                 vec3 localPosition = localOrigin + localDirection * distance;

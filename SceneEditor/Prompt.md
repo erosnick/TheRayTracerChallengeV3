@@ -1480,3 +1480,29 @@ extId`。
 **实际改动**　`Cube` 使用局部空间 [-1, 1] 的 slab 求交和最大轴面法线。SceneEditor 增加 Cube 类型、`+ Cube` 按钮、单位立方体网格、拾取逻辑和 YAML `type: cube` 读写。OpenGL Raster、GLSL Compute、DX12 Raster 与 DXR 均加入立方体路径。Chapter7 与 Chapter9 场景加载器支持 cube。新增 `SceneEditor/cornell_box.yaml`，包含五面墙、两个立方体和一个球体。
 
 **验证**　VS18 Release 构建通过，SceneEditor、Chapter5、Chapter7、Chapter9 和 Chapter11 均成功生成。Chapter5 RunTest 通过 112 条断言，Chapter9 RunTest 通过 20 条断言。Chapter7、Chapter9、Chapter11 使用 Cornell Box 完成 CPU 渲染并正常退出。GLSL 与 HLSL Shader 分别通过 `glslangValidator` 和 `dxc` 编译。窗口截图已保存到 `E:/Temp/User/SceneEditor-cornell-window2.png`，当前捕获工具位于 Display 1，SceneEditor 窗口在另一显示器，截图未覆盖编辑器内容。
+
+### 60 · 2026-12-30 · 修复 Cornell Box 光追白线与亮度
+
+> 1.GLSL渲染有道白线
+> 2.DXR渲染偏暗
+
+**分析**　奇数高度的中心行可产生方向分量为零的射线，原立方体求交直接取倒数。DXR 将线性颜色直接写入显示纹理，缺少 GLSL 写入时使用的伽马编码。
+
+**实施**　GLSL 与 DXR 逐轴求立方体交集，平行射线仅判断起点是否在该轴范围内。DXR 在线性空间累加完成后应用 2.2 伽马。
+
+**验证**　Release x64 构建通过。RTX 2060 离屏测试覆盖 1045×1277、1045×1278 和 1280×720。1045×1277 的 GLSL 中心行异常亮点由 315 个降至 0。纵向视口的五处 DXR 采样与 GLSL 一致。两条光栅路径的输出逐像素无变化。对比图位于 `E:/Temp/User/RTC-cornell-ray/cornell-before-after.png`。
+
+**范围**　CPU 路径未修改或重测。DXR 横屏视角差异未处理。修复版单独输出，未覆盖原程序，未提交。
+
+### 61 · 2026-12-30 · 视口显示渲染路径
+
+> 能否在切换渲染路径的时候在视口上用文本标注当前视口是什么路径
+> 确认实施
+
+**分析**　工具栏切换项表示两路后端组合，两个视口实际分别运行不同路径。标签需按各自实际路径生成。
+
+**实施**　扩展现有左上角 FPS 浮层，在路径名旁显示帧率。光栅视口显示 OpenGL Raster 或 DX12 Raster。光追视口显示 GLSL Compute 或 DXR。文本随已应用的后端状态更新。
+
+**验证**　Release x64 构建通过，0 个错误，1 个 MSB8029 临时输出目录警告。启动和关闭正常。OpenGL + GLSL 组合截图确认两个标签和 FPS 正常，截图位于 `E:/Temp/User/SceneEditor-PathOverlay/viewport-paths.png`。另两组标签由已应用的后端枚举映射。
+
+**范围**　保留现有 FPS 计算与布局。
