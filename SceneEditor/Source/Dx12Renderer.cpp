@@ -1,5 +1,6 @@
 #include "Dx12Renderer.h"
 #include "ShaderFiles.h"
+#include "PointShadows.h"
 
 #include <algorithm>
 #include <array>
@@ -72,7 +73,10 @@ namespace scene_editor
             glm::vec4 patternA;
             glm::vec4 patternB;
             glm::vec4 patternData;
+            // x 启用，y 距离上限，z 面分辨率，w 近平面，与 HLSL 对齐。
+            glm::vec4 shadow;
         };
+        static_assert(sizeof(RasterConstantsGpu) <= kRasterBufferSize);
 
         // 第一版 DXR 使用覆盖场景的保守 AABB。
         // 命中着色器从结构化缓冲区读取对象，并执行球体或有限平面求交，
@@ -168,7 +172,7 @@ namespace scene_editor
             Shutdown();
             return false;
         }
-        if (!CreateMeshes(error)
+        if ((!rayTracing_ && !CreateShadowMap(error)) || !CreateMeshes(error)
             || (rayTracing_ && (!CreateRayPipeline(error) || !CreateRayResources(error))))
         {
             Shutdown();
@@ -196,6 +200,11 @@ namespace scene_editor
         objectMeshes_.clear();
         rasterConstantBuffers_.clear();
         picker_.Shutdown();
+        shadowScene_.reset();
+        shadowMap_.Reset();
+        shadowDsvHeap_.Reset();
+        shadowSrvHeap_.Reset();
+        shadowPipeline_.Reset();
         gridPipeline_.Reset();
         pipeline_.Reset();
         rootSignature_.Reset();
@@ -291,6 +300,10 @@ namespace scene_editor
         allocator_->Reset();
         commandList_->Reset(allocator_.Get(), pipeline_.Get());
         rasterConstantBuffers_.clear();
+        RenderShadows(scene, camera);
+        ID3D12DescriptorHeap* shadowHeaps[] = {shadowSrvHeap_.Get()};
+        commandList_->SetDescriptorHeaps(1, shadowHeaps);
+        commandList_->SetPipelineState(pipeline_.Get());
 
         if (colorState_ != D3D12_RESOURCE_STATE_RENDER_TARGET)
         {
@@ -313,6 +326,7 @@ namespace scene_editor
         commandList_->RSSetViewports(1, &viewport);
         commandList_->RSSetScissorRects(1, &scissor);
         commandList_->SetGraphicsRootSignature(rootSignature_.Get());
+        commandList_->SetGraphicsRootDescriptorTable(1, shadowSrvHeap_->GetGPUDescriptorHandleForHeapStart());
         commandList_->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
 
         const auto view = camera.View();
@@ -453,12 +467,27 @@ namespace scene_editor
         Microsoft::WRL::ComPtr<ID3D12RootSignature> candidateRoot;
         Microsoft::WRL::ComPtr<ID3D12PipelineState> candidatePipeline;
         Microsoft::WRL::ComPtr<ID3D12PipelineState> candidateGrid;
+        Microsoft::WRL::ComPtr<ID3D12PipelineState> candidateShadow;
         D3D12_ROOT_PARAMETER parameter{};
         parameter.ParameterType = D3D12_ROOT_PARAMETER_TYPE_CBV;
         parameter.Descriptor.ShaderRegister = 0;
         parameter.ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
+        // b0 对象常量，t0 阴影 Cubemap，s0 最近点采样用于手动 PCF 比较。
+        D3D12_DESCRIPTOR_RANGE shadowRange{};
+        shadowRange.RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV;
+        shadowRange.NumDescriptors = 1;
+        D3D12_ROOT_PARAMETER parameters[2]{parameter, {}};
+        parameters[1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+        parameters[1].DescriptorTable = {1, &shadowRange};
+        parameters[1].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
+        D3D12_STATIC_SAMPLER_DESC sampler{};
+        sampler.Filter = D3D12_FILTER_MIN_MAG_MIP_POINT;
+        sampler.AddressU = sampler.AddressV = sampler.AddressW = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
+        sampler.MaxLOD = D3D12_FLOAT32_MAX;
+        sampler.ComparisonFunc = D3D12_COMPARISON_FUNC_ALWAYS;
+        sampler.ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
         const D3D12_ROOT_SIGNATURE_DESC description{
-            1, &parameter, 0, nullptr,
+            static_cast<UINT>(std::size(parameters)), parameters, 1, &sampler,
             D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT
         };
         Microsoft::WRL::ComPtr<ID3DBlob> serialized;
@@ -479,8 +508,10 @@ namespace scene_editor
 
         Microsoft::WRL::ComPtr<IDxcBlob> vertexShader;
         Microsoft::WRL::ComPtr<IDxcBlob> pixelShader;
+        Microsoft::WRL::ComPtr<IDxcBlob> shadowShader;
         if (!Compile(L"DX12/Raster.hlsl", L"VSMain", L"vs_6_3", vertexShader, error)
-            || !Compile(L"DX12/Raster.hlsl", L"PSMain", L"ps_6_3", pixelShader, error))
+            || !Compile(L"DX12/Raster.hlsl", L"PSMain", L"ps_6_3", pixelShader, error)
+            || !Compile(L"DX12/Raster.hlsl", L"ShadowPS", L"ps_6_3", shadowShader, error))
         {
             return false;
         }
@@ -542,11 +573,145 @@ namespace scene_editor
             error = "DX12 网格管线创建失败";
             return false;
         }
+        // 深度通道使用径向距离，无颜色附件，六个面共享同一 PSO。
+        pipeline.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ALL;
+        pipeline.NumRenderTargets = 0;
+        pipeline.RTVFormats[0] = DXGI_FORMAT_UNKNOWN;
+        pipeline.DSVFormat = DXGI_FORMAT_D32_FLOAT;
+        pipeline.PS = {shadowShader->GetBufferPointer(), shadowShader->GetBufferSize()};
+        if (FAILED(device_->CreateGraphicsPipelineState(&pipeline, IID_PPV_ARGS(&candidateShadow))))
+        {
+            error = "DX12 shadow pipeline creation failed";
+            return false;
+        }
+        shadowPipeline_ = std::move(candidateShadow);
+        shadowScene_.reset();
         rootSignature_ = std::move(candidateRoot);
         pipeline_ = std::move(candidatePipeline);
         gridPipeline_ = std::move(candidateGrid);
         shader_files::Stamp(L"DX12/Raster.hlsl", rasterStamp_);
         return true;
+    }
+
+    Dx12Renderer::Mesh* Dx12Renderer::MeshFor(const SceneObject& object)
+    {
+        if (object.Type() == ObjectType::Sphere)
+        {
+            return &sphere_;
+        }
+        if (object.Type() == ObjectType::Plane)
+        {
+            return &plane_;
+        }
+        if (object.Type() == ObjectType::Cube)
+        {
+            return &cube_;
+        }
+        auto& mesh = objectMeshes_[object.Id()];
+        if (mesh.modelPath != object.ModelPath() || mesh.source.lock() != object.Geometry())
+        {
+            mesh = {};
+            mesh.source = object.Geometry();
+        }
+        if (!mesh.vertexBuffer)
+        {
+            std::string error;
+            if (!CreateObjectMesh(object, mesh, error))
+            {
+                return nullptr;
+            }
+        }
+        return &mesh;
+    }
+
+    bool Dx12Renderer::CreateShadowMap(std::string& error)
+    {
+        auto description = TextureDesc(DXGI_FORMAT_R32_TYPELESS, kShadowSize, kShadowSize,
+            D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL);
+        description.DepthOrArraySize = kShadowFaces;
+        const D3D12_HEAP_PROPERTIES heap{D3D12_HEAP_TYPE_DEFAULT,
+            D3D12_CPU_PAGE_PROPERTY_UNKNOWN, D3D12_MEMORY_POOL_UNKNOWN, 1, 1};
+        D3D12_CLEAR_VALUE clear{};
+        clear.Format = DXGI_FORMAT_D32_FLOAT;
+        clear.DepthStencil.Depth = 1.0f;
+        const D3D12_DESCRIPTOR_HEAP_DESC dsvHeap{D3D12_DESCRIPTOR_HEAP_TYPE_DSV,
+            kShadowFaces, D3D12_DESCRIPTOR_HEAP_FLAG_NONE, 0};
+        const D3D12_DESCRIPTOR_HEAP_DESC srvHeap{D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV,
+            1, D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE, 0};
+        if (FAILED(device_->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &description,
+                D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, &clear, IID_PPV_ARGS(&shadowMap_)))
+            || FAILED(device_->CreateDescriptorHeap(&dsvHeap, IID_PPV_ARGS(&shadowDsvHeap_)))
+            || FAILED(device_->CreateDescriptorHeap(&srvHeap, IID_PPV_ARGS(&shadowSrvHeap_))))
+        {
+            error = "DX12 shadow resources creation failed";
+            return false;
+        }
+        auto handle = shadowDsvHeap_->GetCPUDescriptorHandleForHeapStart();
+        const auto stride = device_->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_DSV);
+        for (int face = 0; face < kShadowFaces; ++face)
+        {
+            D3D12_DEPTH_STENCIL_VIEW_DESC dsv{};
+            dsv.Format = DXGI_FORMAT_D32_FLOAT;
+            dsv.ViewDimension = D3D12_DSV_DIMENSION_TEXTURE2DARRAY;
+            dsv.Texture2DArray.FirstArraySlice = face;
+            dsv.Texture2DArray.ArraySize = 1;
+            device_->CreateDepthStencilView(shadowMap_.Get(), &dsv, handle);
+            handle.ptr += stride;
+        }
+        // 六个 DSV 写入数组切片，一个 Cube SRV 供主 Pass 查询。
+        D3D12_SHADER_RESOURCE_VIEW_DESC srv{};
+        srv.Format = DXGI_FORMAT_R32_FLOAT;
+        srv.ViewDimension = D3D12_SRV_DIMENSION_TEXTURECUBE;
+        srv.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+        srv.TextureCube.MipLevels = 1;
+        device_->CreateShaderResourceView(shadowMap_.Get(), &srv,
+            shadowSrvHeap_->GetCPUDescriptorHandleForHeapStart());
+        return true;
+    }
+
+    void Dx12Renderer::RenderShadows(const Scene& scene, const Camera& camera)
+    {
+        if (!scene.Light().RasterShadows() || (shadowScene_ && scene.Matches(*shadowScene_)))
+        {
+            return;
+        }
+        shadowFar_ = ShadowFar(scene);
+        const auto projection = glm::perspective(glm::radians(90.0f), 1.0f, kShadowNear, shadowFar_);
+        const auto views = ShadowViews(scene.Light().Position());
+        const auto writable = Transition(shadowMap_.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
+            D3D12_RESOURCE_STATE_DEPTH_WRITE);
+        commandList_->ResourceBarrier(1, &writable);
+        commandList_->SetPipelineState(shadowPipeline_.Get());
+        commandList_->SetGraphicsRootSignature(rootSignature_.Get());
+        commandList_->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        const D3D12_VIEWPORT viewport{0, 0, static_cast<float>(kShadowSize),
+            static_cast<float>(kShadowSize), 0, 1};
+        const D3D12_RECT scissor{0, 0, kShadowSize, kShadowSize};
+        commandList_->RSSetViewports(1, &viewport);
+        commandList_->RSSetScissorRects(1, &scissor);
+        auto dsv = shadowDsvHeap_->GetCPUDescriptorHandleForHeapStart();
+        const auto stride = device_->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_DSV);
+        shadowPass_ = true;
+        for (int face = 0; face < kShadowFaces; ++face)
+        {
+            commandList_->ClearDepthStencilView(dsv, D3D12_CLEAR_FLAG_DEPTH, 1.0f, 0, 0, nullptr);
+            commandList_->OMSetRenderTargets(0, nullptr, FALSE, &dsv);
+            for (const auto& object : scene.Objects())
+            {
+                if (!object.Visible() || object.Material().Transparency() > 0.0f)
+                {
+                    continue;
+                }
+                DrawObject(object, scene, camera, views[face], projection);
+            }
+            dsv.ptr += stride;
+        }
+        shadowPass_ = false;
+        // 必须结束所有面的深度写入后，才能在主 Pass 作为 Cube SRV 读取。
+        const auto readable = Transition(shadowMap_.Get(), D3D12_RESOURCE_STATE_DEPTH_WRITE,
+            D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+        commandList_->ResourceBarrier(1, &readable);
+        shadowScene_ = scene.Capture();
     }
 
     bool Dx12Renderer::CreateRayPipeline(std::string& error)
@@ -1365,7 +1530,9 @@ namespace scene_editor
             glm::vec4(pattern.Enabled() ? 1.0f : 0.0f,
                 static_cast<float>(pattern.Type()) + 1.0f
                     + (object.Type() == ObjectType::Plane ? 4.0f : 0.0f),
-                noise.enabled() ? 1.0f : 0.0f, noise.strength())
+                noise.enabled() ? 1.0f : 0.0f, noise.strength()),
+            glm::vec4(!shadowPass_ && scene.Light().RasterShadows() ? 1.0f : 0.0f,
+                shadowFar_, static_cast<float>(kShadowSize), kShadowNear)
         };
 
         std::array<std::uint8_t, kRasterBufferSize> bytes{};
@@ -1378,39 +1545,10 @@ namespace scene_editor
         }
         rasterConstantBuffers_.push_back(constantBuffer);
 
-        const Mesh* mesh = nullptr;
-        if (object.Type() == ObjectType::Sphere)
+        const auto* mesh = MeshFor(object);
+        if (!mesh)
         {
-            mesh = &sphere_;
-        }
-        else if (object.Type() == ObjectType::Plane)
-        {
-            mesh = &plane_;
-        }
-        else if (object.Type() == ObjectType::Cube)
-        {
-            mesh = &cube_;
-        }
-        else
-        {
-            auto& cached = objectMeshes_[object.Id()];
-            // 场景切换会复用 ID，模型路径变化时重建 GPU 缓冲。
-            if (cached.modelPath != object.ModelPath()
-                || cached.source.lock() != object.Geometry())
-            {
-                cached = {};
-                cached.source = object.Geometry();
-            }
-
-            if (!cached.vertexBuffer)
-            {
-                std::string meshError;
-                if (!CreateObjectMesh(object, cached, meshError))
-                {
-                    return;
-                }
-            }
-            mesh = &cached;
+            return;
         }
         commandList_->SetGraphicsRootConstantBufferView(0,
             constantBuffer->GetGPUVirtualAddress());

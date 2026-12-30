@@ -857,6 +857,11 @@ namespace scene_editor
             const auto intensityBefore = scene_.Capture();
             ImGui::ColorEdit3("Intensity", &scene_.Light().Intensity().x, ImGuiColorEditFlags_Float);
             TrackItem(intensityBefore);
+
+            const auto shadowBefore = scene_.Capture();
+            ImGui::Checkbox("Raster Shadows", &scene_.Light().RasterShadows());
+            TrackItem(shadowBefore);
+            ImGui::TextDisabled("1024 per face. Transparent objects do not cast.");
             ImGui::End();
             return;
         }

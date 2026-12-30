@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <unordered_map>
 
@@ -42,6 +43,10 @@ namespace scene_editor
         };
 
         bool CreateShader(std::string& error);
+        bool CreateShadowShader(std::string& error);
+        bool CreateShadowMap(std::string& error);
+        void RenderShadows(const Scene& scene);
+        Mesh* MeshFor(const SceneObject& object);
         bool CreateMeshes();
         bool CreateObjectMesh(const SceneObject& object, Mesh& mesh);
         bool CreateFramebuffer(int width, int height, std::string& error);
@@ -52,6 +57,17 @@ namespace scene_editor
         void DeleteMesh(Mesh& mesh);
 
         GLuint program_ = 0;
+        GLuint shadowProgram_ = 0;
+        GLuint shadowTexture_ = 0;
+        GLuint shadowFramebuffer_ = 0;
+        float shadowFar_ = 1.0f;
+        std::optional<Scene::Snapshot> shadowScene_;
+        std::filesystem::file_time_type shadowStamp_{};
+        GLint shadowEnabledLocation_ = -1;
+        GLint shadowMapLocation_ = -1;
+        GLint shadowFarLocation_ = -1;
+        GLint shadowTexelLocation_ = -1;
+        GLint shadowNearLocation_ = -1;
         std::filesystem::file_time_type vertexStamp_{};
         std::filesystem::file_time_type fragmentStamp_{};
         GLint modelLocation_ = -1;

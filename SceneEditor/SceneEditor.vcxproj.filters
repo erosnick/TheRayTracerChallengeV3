@@ -79,6 +79,7 @@
     <ClInclude Include="Include/Renderer.h"><Filter>Header</Filter></ClInclude>
     <ClInclude Include="Include/ComputeRenderer.h"><Filter>Header</Filter></ClInclude>
     <ClInclude Include="Include/ShaderFiles.h"><Filter>Header</Filter></ClInclude>
+    <ClInclude Include="Include/PointShadows.h"><Filter>Header</Filter></ClInclude>
     <ClInclude Include="Include/EditorApp.h"><Filter>Header</Filter></ClInclude>
     <ClInclude Include="Include/ObjLoader.h"><Filter>Header</Filter></ClInclude>
     <ClInclude Include="../ModelImport/Model.h"><Filter>Header</Filter></ClInclude>
@@ -94,6 +95,7 @@
     <ClInclude Include="..\ThirdParty/yaml-cpp/include/yaml-cpp/yaml.h"><Filter>ThirdParty\yaml-cpp\Header</Filter></ClInclude>
   </ItemGroup>
   <ItemGroup>
+    <None Include="Shaders\OpenGL\Shadow.frag"><Filter>Shader\OpenGL</Filter></None>
     <None Include="Shaders\OpenGL\Raster.vert"><Filter>Shader\OpenGL</Filter></None>
     <None Include="Shaders\OpenGL\Raster.frag"><Filter>Shader\OpenGL</Filter></None>
     <None Include="Shaders\OpenGL\RayTrace.comp"><Filter>Shader\OpenGL</Filter></None>

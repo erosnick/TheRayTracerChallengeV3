@@ -458,6 +458,7 @@ namespace scene_editor
             view["up"] = Vector(camera.Up());
             root["light"]["position"] = Vector(scene.Light().Position());
             root["light"]["intensity"] = Vector(scene.Light().Intensity());
+            root["light"]["raster_shadows"] = scene.Light().RasterShadows();
 
             YAML::Node objects(YAML::NodeType::Sequence);
             for (const auto& object : scene.Objects())
@@ -511,6 +512,7 @@ namespace scene_editor
             {
                 Read(light["position"], loaded.Light().Position());
                 Read(light["intensity"], loaded.Light().Intensity());
+                loaded.Light().RasterShadows() = light["raster_shadows"].as<bool>(true);
             }
 
             for (const auto& node : root["objects"])

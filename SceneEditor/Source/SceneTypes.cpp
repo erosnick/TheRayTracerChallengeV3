@@ -116,6 +116,8 @@ namespace scene_editor
     glm::vec3& PointLight::Intensity() { return intensity_; }
     const glm::vec3& PointLight::Position() const { return position_; }
     const glm::vec3& PointLight::Intensity() const { return intensity_; }
+    bool& PointLight::RasterShadows() { return rasterShadows_; }
+    bool PointLight::RasterShadows() const { return rasterShadows_; }
 
     std::uint64_t SceneObject::Id() const { return id_; }
     ObjectType SceneObject::Type() const { return type_; }
@@ -281,6 +283,7 @@ namespace scene_editor
         snapshot.nextId_ = nextId_;
         snapshot.lightPosition_ = light_.Position();
         snapshot.lightIntensity_ = light_.Intensity();
+        snapshot.rasterShadows_ = light_.RasterShadows();
         snapshot.lightSelected_ = lightSelected_;
         return snapshot;
     }
@@ -292,6 +295,7 @@ namespace scene_editor
         nextId_ = snapshot.nextId_;
         light_.Position() = snapshot.lightPosition_;
         light_.Intensity() = snapshot.lightIntensity_;
+        light_.RasterShadows() = snapshot.rasterShadows_;
         lightSelected_ = snapshot.lightSelected_;
     }
 
@@ -300,6 +304,7 @@ namespace scene_editor
         return nextId_ == snapshot.nextId_
             && light_.Position() == snapshot.lightPosition_
             && light_.Intensity() == snapshot.lightIntensity_
+            && light_.RasterShadows() == snapshot.rasterShadows_
             && std::ranges::equal(objects_, snapshot.objects_, {}, &SceneObject::Id, &SceneObject::Id)
             && SameObjects(snapshot.objects_);
     }
@@ -309,6 +314,7 @@ namespace scene_editor
         // Selection and object IDs are local to the editor.
         return light_.Position() == saved.light_.Position()
             && light_.Intensity() == saved.light_.Intensity()
+            && light_.RasterShadows() == saved.light_.RasterShadows()
             && SameObjects(saved.objects_);
     }
 

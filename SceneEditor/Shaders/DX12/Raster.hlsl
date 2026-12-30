@@ -13,7 +13,11 @@ cbuffer RootConstants : register(b0)
     float4 uPatternA;
     float4 uPatternB;
     float4 uPatternData;
+    float4 uShadow;
 };
+
+TextureCube<float> uShadowMap : register(t0);
+SamplerState uShadowSampler : register(s0);
 
 struct VertexInput
 {
@@ -159,7 +163,45 @@ float3 FresnelSchlick(float viewDotHalf, float3 f0)
     return f0 + (1.0 - f0) * pow(1.0 - viewDotHalf, 5.0);
 }
 
-float3 PbrColor(float3 baseColor, float3 normal, float3 eye, float3 light)
+// 角度空间 3×3 PCF 跨面查询同一距离贴图；偏移随距离缩放以抑制自阴影。
+float ShadowVisibility(float3 worldPosition, float3 normal)
+{
+    if (uShadow.x < 0.5)
+    {
+        return 1.0;
+    }
+    float3 delta = worldPosition - uLightPosition.xyz;
+    float distanceToLight = length(delta);
+    if (distanceToLight <= uShadow.w || distanceToLight >= uShadow.y)
+    {
+        return 1.0;
+    }
+    const float texelAngle = 2.0 / uShadow.z;
+    const float minBias = 0.5;
+    const float slopeBias = 2.0;
+    float3 direction = delta / distanceToLight;
+    float3 axis = abs(direction.y) < 0.99 ? float3(0, 1, 0) : float3(1, 0, 0);
+    float3 tangent = normalize(cross(direction, axis));
+    float3 bitangent = cross(direction, tangent);
+    float cosine = max(dot(normal, -direction), 0.1);
+    float slope = sqrt(max(0.0, 1.0 - cosine * cosine)) / cosine;
+    float bias = distanceToLight * texelAngle * max(minBias, slopeBias * slope);
+    float visible = 0.0;
+    const int radius = 1;
+    for (int y = -radius; y <= radius; ++y)
+    {
+        for (int x = -radius; x <= radius; ++x)
+        {
+            float3 sampleDirection = direction + (tangent * float(x) + bitangent * float(y)) * texelAngle;
+            float depth = uShadowMap.SampleLevel(uShadowSampler, sampleDirection, 0) * uShadow.y;
+            visible += distanceToLight - bias <= depth ? 1.0 : 0.0;
+        }
+    }
+    const float samples = float((2 * radius + 1) * (2 * radius + 1));
+    return visible / samples;
+}
+
+float3 PbrColor(float3 baseColor, float3 normal, float3 eye, float3 light, float visibility)
 {
     // 光栅路径在像素着色器中计算世界空间直接光，uPbr 按 enabled/metallic/roughness 读取。
     const float pi = 3.14159265358979323846;
@@ -189,7 +231,7 @@ float3 PbrColor(float3 baseColor, float3 normal, float3 eye, float3 light)
     const float lightGeometry = normalDotLight / (normalDotLight * (1.0 - k) + k);
     const float3 specular = fresnel * distribution * viewGeometry * lightGeometry
         / max(4.0 * normalDotView * normalDotLight, 0.000001);
-    return baseColor * uMaterial.x + (diffuse + specular) * normalDotLight;
+    return baseColor * uMaterial.x + (diffuse + specular) * normalDotLight * visibility;
 }
 
 float3 GridColor(float3 worldPosition)
@@ -225,12 +267,13 @@ float4 PSMain(VertexOutput input) : SV_TARGET
     const bool patternEnabled = uPatternData.x > 0.5;
     const bool selected = uColor.w > 0.5;
     const float3 baseColor = patternEnabled ? PatternColor(input.objectPosition) : uColor.rgb;
+    float visibility = ShadowVisibility(input.worldPosition, normal);
     float3 color = uPbr.x > 0.5
-        ? PbrColor(baseColor, normal, eye, light)
-        : baseColor * (uMaterial.x + uMaterial.y * diffuse);
+        ? PbrColor(baseColor, normal, eye, light, visibility)
+        : baseColor * (uMaterial.x + uMaterial.y * diffuse * visibility);
     if (uPbr.x <= 0.5 && diffuse > 0.0)
     {
-        color += uMaterial.z * specular;
+        color += uMaterial.z * specular * visibility;
     }
     color *= uIntensity.rgb;
     color = pow(saturate(color), 1.0 / 2.2);
@@ -243,4 +286,10 @@ float4 PSMain(VertexOutput input) : SV_TARGET
         color = lerp(color, highlight, lerp(0.27, 1.0, rim));
     }
     return float4(color, 1.0);
+}
+
+// Shadow PSO 只写深度，径向距离与 Cubemap 的方向采样无关。
+float ShadowPS(VertexOutput input) : SV_DEPTH
+{
+    return length(input.worldPosition - uLightPosition.xyz) / uShadow.y;
 }

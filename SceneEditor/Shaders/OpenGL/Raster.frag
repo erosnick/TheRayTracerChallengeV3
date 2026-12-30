@@ -28,6 +28,11 @@ uniform vec4 uClipPlane;
 uniform bool uClipEnabled;
 uniform samplerCube uCubeReflectionTexture;
 uniform bool uCubeReflectionEnabled;
+uniform samplerCube uShadowMap;
+uniform bool uShadowEnabled;
+uniform float uShadowFar;
+uniform float uShadowTexel;
+uniform float uShadowNear;
 out vec4 outColor;
 
 float perlinFade(float t)
@@ -145,7 +150,45 @@ vec3 fresnelSchlick(float viewDotHalf, vec3 f0)
     return f0 + (vec3(1.0) - f0) * pow(1.0 - viewDotHalf, 5.0);
 }
 
-vec3 pbrColor(vec3 baseColor, vec3 normal, vec3 eye, vec3 light)
+// 角度空间 3×3 PCF 跨面查询同一距离贴图；偏移随距离缩放以抑制自阴影。
+float shadowVisibility(vec3 point, vec3 normal)
+{
+    if (!uShadowEnabled)
+    {
+        return 1.0;
+    }
+    vec3 delta = point - uLight;
+    float distanceToLight = length(delta);
+    if (distanceToLight <= uShadowNear || distanceToLight >= uShadowFar)
+    {
+        return 1.0;
+    }
+    float texelAngle = uShadowTexel;
+    const float minBias = 0.5;
+    const float slopeBias = 2.0;
+    vec3 direction = delta / distanceToLight;
+    vec3 axis = abs(direction.y) < 0.99 ? vec3(0, 1, 0) : vec3(1, 0, 0);
+    vec3 tangent = normalize(cross(direction, axis));
+    vec3 bitangent = cross(direction, tangent);
+    float cosine = max(dot(normal, -direction), 0.1);
+    float slope = sqrt(max(0.0, 1.0 - cosine * cosine)) / cosine;
+    float bias = distanceToLight * texelAngle * max(minBias, slopeBias * slope);
+    float visible = 0.0;
+    const int radius = 1;
+    for (int y = -radius; y <= radius; ++y)
+    {
+        for (int x = -radius; x <= radius; ++x)
+        {
+            vec3 sampleDirection = direction + (tangent * float(x) + bitangent * float(y)) * texelAngle;
+            float depth = texture(uShadowMap, sampleDirection).r * uShadowFar;
+            visible += distanceToLight - bias <= depth ? 1.0 : 0.0;
+        }
+    }
+    const float samples = float((2 * radius + 1) * (2 * radius + 1));
+    return visible / samples;
+}
+
+vec3 pbrColor(vec3 baseColor, vec3 normal, vec3 eye, vec3 light, float visibility)
 {
     const float pi = 3.14159265358979323846;
     const float metallic = clamp(uPbr.y, 0.0, 1.0);
@@ -174,7 +217,7 @@ vec3 pbrColor(vec3 baseColor, vec3 normal, vec3 eye, vec3 light)
     const float lightGeometry = normalDotLight / (normalDotLight * (1.0 - k) + k);
     const vec3 specular = fresnel * distribution * viewGeometry * lightGeometry
         / max(4.0 * normalDotView * normalDotLight, 0.000001);
-    return (diffuse + specular) * normalDotLight + baseColor * uMaterial.x;
+    return (diffuse + specular) * normalDotLight * visibility + baseColor * uMaterial.x;
 }
 
 void main()
@@ -197,12 +240,13 @@ void main()
     float diffuse = max(dot(normal, light), 0.0);
     float specular = max(dot(reflect(-light, normal), eye), 0.0);
     vec3 baseColor = uPatternType == 0 ? uColor : patternColor();
+    float visibility = shadowVisibility(vWorldPosition, normal);
     vec3 color = uPbr.x > 0.5
-        ? pbrColor(baseColor, normal, eye, light)
-        : baseColor * (uMaterial.x + uMaterial.y * diffuse);
+        ? pbrColor(baseColor, normal, eye, light, visibility)
+        : baseColor * (uMaterial.x + uMaterial.y * diffuse * visibility);
     if (uPbr.x <= 0.5 && diffuse > 0.0)
     {
-        color += vec3(uMaterial.z * pow(specular, max(uMaterial.w, 0.001)));
+        color += vec3(uMaterial.z * pow(specular, max(uMaterial.w, 0.001))) * visibility;
     }
 
     // 反射纹理已包含场景光照，仅对局部光照乘灯光强度。

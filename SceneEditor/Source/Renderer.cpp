@@ -1,5 +1,6 @@
 #include "Renderer.h"
 #include "ShaderFiles.h"
+#include "PointShadows.h"
 
 #include <algorithm>
 #include <cstddef>
@@ -44,7 +45,8 @@ namespace scene_editor
 
     bool Renderer::Init(std::string& error)
     {
-        if (!CreateShader(error) || !CreateMeshes())
+        if (!CreateShader(error) || !CreateShadowShader(error)
+            || !CreateShadowMap(error) || !CreateMeshes())
         {
             Shutdown();
             if (error.empty())
@@ -59,6 +61,11 @@ namespace scene_editor
     void Renderer::Shutdown()
     {
         DeleteFramebuffer();
+        glDeleteFramebuffers(1, &shadowFramebuffer_);
+        glDeleteTextures(1, &shadowTexture_);
+        glDeleteProgram(shadowProgram_);
+        shadowFramebuffer_ = shadowTexture_ = shadowProgram_ = 0;
+        shadowScene_.reset();
         DeleteMesh(sphere_);
         DeleteMesh(plane_);
         DeleteMesh(cube_);
@@ -92,13 +99,23 @@ namespace scene_editor
     void Renderer::Render(const Scene& scene, const Camera& camera)
     {
 #if defined(_DEBUG)
-        if (shader_files::Changed(L"OpenGL/Raster.vert", vertexStamp_)
-            || shader_files::Changed(L"OpenGL/Raster.frag", fragmentStamp_))
+        const bool vertexChanged = shader_files::Changed(L"OpenGL/Raster.vert", vertexStamp_);
+        const bool fragmentChanged = shader_files::Changed(L"OpenGL/Raster.frag", fragmentStamp_);
+        if (vertexChanged || fragmentChanged)
         {
             std::string error;
             if (!CreateShader(error))
             {
                 OutputDebugStringA(("OpenGL Shader reload failed: " + error + "\n").c_str());
+            }
+        }
+        const bool shadowChanged = shader_files::Changed(L"OpenGL/Shadow.frag", shadowStamp_);
+        if (vertexChanged || shadowChanged)
+        {
+            std::string error;
+            if (!CreateShadowShader(error))
+            {
+                OutputDebugStringA(("Shadow reload failed: " + error + "\n").c_str());
             }
         }
 #endif
@@ -184,7 +201,16 @@ namespace scene_editor
             }
         }
 
+        RenderShadows(scene);
+        glActiveTexture(GL_TEXTURE0 + kShadowTextureUnit);
+        glBindTexture(GL_TEXTURE_CUBE_MAP, shadowTexture_);
+        glActiveTexture(GL_TEXTURE0);
         glUseProgram(program_);
+        glUniform1i(shadowEnabledLocation_, scene.Light().RasterShadows());
+        glUniform1i(shadowMapLocation_, kShadowTextureUnit);
+        glUniform1f(shadowFarLocation_, shadowFar_);
+        glUniform1f(shadowTexelLocation_, 2.0f / kShadowSize);
+        glUniform1f(shadowNearLocation_, kShadowNear);
         glUniform3fv(lightLocation_, 1, &scene.Light().Position().x);
         glUniform3fv(intensityLocation_, 1, &scene.Light().Intensity().x);
         glUniformMatrix4fv(reflectionViewProjectionLocation_, 1, GL_FALSE, &reflectionViewProjection[0][0]);
@@ -227,35 +253,10 @@ namespace scene_editor
                 }
 
                 const auto model = Model(object);
-                const Mesh* mesh = nullptr;
-                if (object.Type() == ObjectType::Sphere)
+                const auto* mesh = MeshFor(object);
+                if (!mesh)
                 {
-                    mesh = &sphere_;
-                }
-                else if (object.Type() == ObjectType::Plane)
-                {
-                    mesh = &plane_;
-                }
-                else if (object.Type() == ObjectType::Cube)
-                {
-                    mesh = &cube_;
-                }
-                else
-                {
-                    auto& cached = objectMeshes_[object.Id()];
-                    // 直接打开其他场景时，相同 ID 可能对应不同模型。
-                    if (cached.modelPath != object.ModelPath()
-                        || cached.source.lock() != object.Geometry())
-                    {
-                        DeleteMesh(cached);
-                        cached.source = object.Geometry();
-                    }
-
-                    if (cached.vao == 0 && !CreateObjectMesh(object, cached))
-                    {
-                        return;
-                    }
-                    mesh = &cached;
+                    return;
                 }
                 const auto& material = object.Material();
                 glUniform4f(materialLocation_, material.Ambient(), material.Diffuse(), material.Specular(), material.Shininess());
@@ -620,6 +621,11 @@ namespace scene_editor
         clipEnabledLocation_ = glGetUniformLocation(candidate, "uClipEnabled");
         cubeReflectionEnabledLocation_ = glGetUniformLocation(candidate, "uCubeReflectionEnabled");
         cubeReflectionTextureLocation_ = glGetUniformLocation(candidate, "uCubeReflectionTexture");
+        shadowEnabledLocation_ = glGetUniformLocation(candidate, "uShadowEnabled");
+        shadowMapLocation_ = glGetUniformLocation(candidate, "uShadowMap");
+        shadowFarLocation_ = glGetUniformLocation(candidate, "uShadowFar");
+        shadowTexelLocation_ = glGetUniformLocation(candidate, "uShadowTexel");
+        shadowNearLocation_ = glGetUniformLocation(candidate, "uShadowNear");
         const GLuint previous = program_;
         program_ = candidate;
         vertexStamp_ = vertexStamp;
@@ -629,6 +635,153 @@ namespace scene_editor
             glDeleteProgram(previous);
         }
         return true;
+    }
+
+    Renderer::Mesh* Renderer::MeshFor(const SceneObject& object)
+    {
+        if (object.Type() == ObjectType::Sphere)
+        {
+            return &sphere_;
+        }
+        if (object.Type() == ObjectType::Plane)
+        {
+            return &plane_;
+        }
+        if (object.Type() == ObjectType::Cube)
+        {
+            return &cube_;
+        }
+        auto& mesh = objectMeshes_[object.Id()];
+        if (mesh.modelPath != object.ModelPath() || mesh.source.lock() != object.Geometry())
+        {
+            DeleteMesh(mesh);
+            mesh.source = object.Geometry();
+        }
+        if (mesh.vao == 0 && !CreateObjectMesh(object, mesh))
+        {
+            return nullptr;
+        }
+        return &mesh;
+    }
+
+    bool Renderer::CreateShadowShader(std::string& error)
+    {
+        std::string vertex, fragment;
+        std::filesystem::file_time_type vertexStamp, stamp;
+        if (!shader_files::Read(L"OpenGL/Raster.vert", vertex, vertexStamp, error)
+            || !shader_files::Read(L"OpenGL/Shadow.frag", fragment, stamp, error))
+        {
+            return false;
+        }
+        const GLuint vs = glCreateShader(GL_VERTEX_SHADER);
+        const GLuint fs = glCreateShader(GL_FRAGMENT_SHADER);
+        if (!Compile(vs, vertex, error) || !Compile(fs, fragment, error))
+        {
+            glDeleteShader(vs);
+            glDeleteShader(fs);
+            return false;
+        }
+        const GLuint candidate = glCreateProgram();
+        glAttachShader(candidate, vs);
+        glAttachShader(candidate, fs);
+        glLinkProgram(candidate);
+        glDeleteShader(vs);
+        glDeleteShader(fs);
+        GLint linked = GL_FALSE;
+        glGetProgramiv(candidate, GL_LINK_STATUS, &linked);
+        if (linked == GL_FALSE)
+        {
+            char log[1024]{};
+            glGetProgramInfoLog(candidate, sizeof(log), nullptr, log);
+            error = log;
+            glDeleteProgram(candidate);
+            return false;
+        }
+        glDeleteProgram(shadowProgram_);
+        shadowProgram_ = candidate;
+        shadowStamp_ = stamp;
+        shadowScene_.reset();
+        return true;
+    }
+
+    bool Renderer::CreateShadowMap(std::string& error)
+    {
+        glActiveTexture(GL_TEXTURE0);
+        glGenTextures(1, &shadowTexture_);
+        glBindTexture(GL_TEXTURE_CUBE_MAP, shadowTexture_);
+        for (int face = 0; face < kShadowFaces; ++face)
+        {
+            glTexImage2D(GL_TEXTURE_CUBE_MAP_POSITIVE_X + face, 0, GL_DEPTH_COMPONENT32F,
+                kShadowSize, kShadowSize, 0, GL_DEPTH_COMPONENT, GL_FLOAT, nullptr);
+        }
+        glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_WRAP_R, GL_CLAMP_TO_EDGE);
+        glGenFramebuffers(1, &shadowFramebuffer_);
+        glBindFramebuffer(GL_FRAMEBUFFER, shadowFramebuffer_);
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT,
+            GL_TEXTURE_CUBE_MAP_POSITIVE_X, shadowTexture_, 0);
+        glDrawBuffer(GL_NONE);
+        glReadBuffer(GL_NONE);
+        const bool complete = glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        glBindTexture(GL_TEXTURE_CUBE_MAP, 0);
+        if (!complete)
+        {
+            error = "OpenGL shadow framebuffer incomplete";
+        }
+        return complete;
+    }
+
+    void Renderer::RenderShadows(const Scene& scene)
+    {
+        // 相机和选择变化不影响灯光空间深度，场景快照只在内容变化时更新。
+        if (!scene.Light().RasterShadows() || (shadowScene_ && scene.Matches(*shadowScene_)))
+        {
+            return;
+        }
+        shadowFar_ = ShadowFar(scene);
+        const auto projection = glm::perspective(glm::radians(kCubeFieldOfView),
+            1.0f, kShadowNear, shadowFar_);
+        const auto views = ShadowViews(scene.Light().Position());
+        glEnable(GL_DEPTH_TEST);
+        glDepthFunc(GL_LESS);
+        glDepthMask(GL_TRUE);
+        glDisable(GL_CULL_FACE);
+        glUseProgram(shadowProgram_);
+        glUniform3fv(glGetUniformLocation(shadowProgram_, "uLight"), 1, &scene.Light().Position().x);
+        glUniform1f(glGetUniformLocation(shadowProgram_, "uShadowFar"), shadowFar_);
+        glUniformMatrix4fv(glGetUniformLocation(shadowProgram_, "uProjection"), 1, GL_FALSE, &projection[0][0]);
+        glBindFramebuffer(GL_FRAMEBUFFER, shadowFramebuffer_);
+        glViewport(0, 0, kShadowSize, kShadowSize);
+        for (int face = 0; face < kShadowFaces; ++face)
+        {
+            glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT,
+                GL_TEXTURE_CUBE_MAP_POSITIVE_X + face, shadowTexture_, 0);
+            glClear(GL_DEPTH_BUFFER_BIT);
+            glUniformMatrix4fv(glGetUniformLocation(shadowProgram_, "uView"), 1, GL_FALSE, &views[face][0][0]);
+            for (const auto& object : scene.Objects())
+            {
+                if (!object.Visible() || object.Material().Transparency() > 0.0f)
+                {
+                    continue;
+                }
+                const auto* mesh = MeshFor(object);
+                if (!mesh)
+                {
+                    continue;
+                }
+                const auto model = Model(object);
+                glUniformMatrix4fv(glGetUniformLocation(shadowProgram_, "uModel"), 1, GL_FALSE, &model[0][0]);
+                glBindVertexArray(mesh->vao);
+                glDrawElements(GL_TRIANGLES, mesh->indexCount, GL_UNSIGNED_INT, nullptr);
+            }
+        }
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        glUseProgram(0);
+        shadowScene_ = scene.Capture();
     }
 
     bool Renderer::CreateMeshes()

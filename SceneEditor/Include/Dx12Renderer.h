@@ -2,6 +2,7 @@
 
 #include <array>
 #include <filesystem>
+#include <optional>
 #include <cstdint>
 #include <string>
 #include <unordered_map>
@@ -65,6 +66,9 @@ namespace scene_editor
 
         bool CreateDevice(std::string& error);
         bool CreatePipeline(std::string& error);
+        bool CreateShadowMap(std::string& error);
+        void RenderShadows(const Scene& scene, const Camera& camera);
+        Mesh* MeshFor(const SceneObject& object);
         bool CreateRayPipeline(std::string& error);
         bool CreateMeshes(std::string& error);
         bool CreateObjectMesh(const SceneObject& object, Mesh& mesh, std::string& error);
@@ -87,6 +91,13 @@ namespace scene_editor
         void WaitGpu();
         static glm::mat4 Model(const SceneObject& object);
 
+        Microsoft::WRL::ComPtr<ID3D12Resource> shadowMap_;
+        Microsoft::WRL::ComPtr<ID3D12DescriptorHeap> shadowDsvHeap_;
+        Microsoft::WRL::ComPtr<ID3D12DescriptorHeap> shadowSrvHeap_;
+        Microsoft::WRL::ComPtr<ID3D12PipelineState> shadowPipeline_;
+        std::optional<Scene::Snapshot> shadowScene_;
+        float shadowFar_ = 1.0f;
+        bool shadowPass_ = false;
         bool rayTracing_ = false;
         bool rayTracingSupported_ = false;
         HMODULE dxcModule_ = nullptr;

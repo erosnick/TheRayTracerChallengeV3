@@ -1714,3 +1714,27 @@ DX12 网格复用平面几何与常量布局，eye.w 标记网格绘制。单独
 > 推送完成的部分
 
 Release 全解决方案复建通过。四 GPU 与 CPU 出图已目视复核，图像保存在 `E:/Temp/User/RTC-gltf-merge/external-shaders-five-paths.png`。提交包含外置 Shader、Debug 热重载、DXC/SM6 和 Compute 工作组修复。原有场景与 IDE 文件不提交。
+
+### 75 · 2026-12-30 · 两条光栅路径的点光源阴影
+
+> 先为两个API的光栅化视口实现点光源阴影
+>
+> 按建议实施
+
+**分析与确认**　OpenGL Raster 和 DX12 Raster 使用六面深度 Cubemap，每面 1024×1024。3×3 PCF 与斜率深度偏移抑制锯齿和自阴影。只遮蔽 Phong/PBR 直射漫反射与高光，保留环境项。透明对象不投影但接收阴影，隐藏对象不投影。灯光 Inspector 增加默认开启的 Raster Shadows，保存至 YAML。相机移动复用深度缓存。原有三条光追路径保持不变。
+
+**实施**　PointShadows.h 统一六面方向与场景距离范围。OpenGL 新增径向深度 Shader、深度 Cubemap 和 FBO，主视图、平面反射和球体 Cubemap 捕获共用阴影。DX12 新增六切片深度资源、六个 DSV、Cube SRV、深度 PSO 和读写状态屏障。GPU 常量与 HLSL 同步，缓冲区大小静态校验。两条路径共享现有网格缓存，支持 Sphere、Plane、Cube、OBJ、glTF。
+
+灯光开关纳入快照、撤销恢复、未保存判断和 YAML `light.raster_shadows`。旧文件默认开启。Debug 阴影 Shader 热重载成功后清除缓存，失败保留旧管线。Shader 随构建复制。
+
+**测试**　新增 Tests/RasterShadows.cpp 和 RunShadows.ps1，独立构建与输出，避免测试热重载修改源码。RTX 2060 上 Debug/Release 回归通过，覆盖六面、四条接缝方向、五种几何、透明与隐藏对象、PBR、透明接收面、移动灯光与对象、删除恢复、视口尺寸恢复、相机移动、快照及新旧 YAML。OpenGL 两种反射的镜面像素均随阴影开关变化。Debug 注入语法错误后画面不变，恢复源码可重载，修改深度表达式可改变画面，恢复后与基准一致。GLSL/DXR 不受光栅阴影开关影响。
+
+**构建与出图**　VS18 Release x64 全解决方案、Debug x64 SceneEditor 通过。已有章节 RunTest 通过。五路径同场景离屏输出已目视复核，保存在 `E:/Temp/User/RTC-point-shadows/point-shadows-five-paths.png`。开关对比和反射图同目录。测试及日志另存 `E:/Temp/User/RTC-shadow-tests`。
+
+**边界**　固定分辨率和深度偏移存在近似误差，反射阴影边缘可见少量采样瑕疵。透明投影未实现，光追原有透明阴影保持。CPU 原有取景与平面范围差异未改。Computer Use 缺少 @oai/sky，未完成编辑器点击验收。原有场景与 IDE 改动保留。未提交。
+
+#### 75.1 · 2026-12-31 · 分支提交
+
+> 先推送目前的成果到分支
+
+从 main 创建 feature/raster-point-shadows，提交点光源阴影、测试和实施记录。沿用现有作者配置与实际提交时间。Release 全解决方案和 Debug SceneEditor 复建通过，提交前复查差异。既有五路径离屏验收记录保留，界面点击未验收，透明投影及采样误差限制不变。本地场景和 IDE 文件不纳入提交。
