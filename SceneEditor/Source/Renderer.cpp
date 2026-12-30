@@ -18,7 +18,6 @@ namespace scene_editor
         constexpr float kSphereHalfExtent = 1.0f;
         constexpr float kPlaneHalfExtent = 0.5f;
         constexpr float kCubeHalfExtent = 1.0f;
-        constexpr float kGridExtent = 200.0f;
         constexpr float kParallelEpsilon = 1e-6f;
         constexpr float kPi = 3.14159265358979323846f;
         constexpr int kCubeFaceCount = 6;
@@ -490,9 +489,11 @@ void main()
                 {
                     auto& cached = objectMeshes_[object.Id()];
                     // 直接打开其他场景时，相同 ID 可能对应不同模型。
-                    if (cached.modelPath != object.ModelPath())
+                    if (cached.modelPath != object.ModelPath()
+                        || cached.source.lock() != object.Geometry())
                     {
                         DeleteMesh(cached);
+                        cached.source = object.Geometry();
                     }
 
                     if (cached.vao == 0 && !CreateObjectMesh(object, cached))

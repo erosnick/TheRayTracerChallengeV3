@@ -55,6 +55,7 @@
     <ClCompile Include="Source/Rhi.cpp" />
     <ClCompile Include="Source/Dx12Renderer.cpp" />
     <ClCompile Include="Source/ObjLoader.cpp" />
+    <ClCompile Include="../ModelImport/Gltf.cpp" />
     <ClCompile Include="..\ThirdParty\Generated/glad/src/gl.c" />
     <ClCompile Include="..\ThirdParty/imgui/imgui.cpp" />
     <ClCompile Include="..\ThirdParty/imgui/imgui_draw.cpp" />
@@ -127,6 +128,7 @@
     <ClInclude Include="Include/Dx12Renderer.h" />
     <ClInclude Include="Include/EditorApp.h" />
     <ClInclude Include="Include/ObjLoader.h" />
+    <ClInclude Include="../ModelImport/Model.h" />
     <ClInclude Include="..\ThirdParty\Generated/glad/include/glad/gl.h" />
     <ClInclude Include="..\ThirdParty\Generated/glad/include/KHR/khrplatform.h" />
     <ClInclude Include="..\ThirdParty/imgui/imgui.h" />

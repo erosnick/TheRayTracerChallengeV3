@@ -54,6 +54,8 @@ namespace scene_editor
             glm::vec4 c;
         };
 
+        constexpr std::size_t kRasterBufferSize = 512;
+
         struct RasterConstantsGpu
         {
             glm::mat4 mvp;
@@ -63,6 +65,7 @@ namespace scene_editor
             glm::vec4 pbr;
             glm::vec4 lightPosition;
             glm::vec4 intensity;
+            // eye.w 与 HLSL uEye.w 对应，1 表示辅助网格。
             glm::vec4 eye;
             glm::mat4 inversePattern;
             glm::mat4 patternTransform;
@@ -266,8 +269,28 @@ float3 PbrColor(float3 baseColor, float3 normal, float3 eye, float3 light)
     return baseColor * uMaterial.x + (diffuse + specular) * normalDotLight;
 }
 
+float3 GridColor(float3 worldPosition)
+{
+    // 世界 XZ 平面每单位一格，导数控制像素线宽，与 OpenGL 一致。
+    float2 p = worldPosition.xz;
+    float2 pixel = max(fwidth(p), float2(0.0001, 0.0001));
+    float2 edge = abs(frac(p + 0.5) - 0.5) / pixel;
+    float gridLine = 1.0 - smoothstep(0.0, 1.0, min(edge.x, edge.y));
+    float3 grid = float3(0.24, 0.29, 0.35) * gridLine;
+    grid = lerp(grid, float3(0.65, 0.26, 0.24), 1.0 - smoothstep(0.0, 1.4, abs(p.y) / pixel.y));
+    grid = lerp(grid, float3(0.23, 0.43, 0.78), 1.0 - smoothstep(0.0, 1.4, abs(p.x) / pixel.x));
+    float fade = 1.0 - smoothstep(4.0, 28.0, distance(uEye.xyz, worldPosition));
+    return lerp(uColor.rgb, grid, gridLine * fade * 0.58);
+}
+
 float4 PSMain(VertexOutput input) : SV_TARGET
 {
+    if (uEye.w > 0.5)
+    {
+        // 网格颜色已处于显示空间，无需再做材质光照或伽马编码。
+        return float4(GridColor(input.worldPosition), 1.0);
+    }
+
     // DX12 光栅后端复用编辑器材质参数，并在输出前做一次伽马校正。
     float3 normal = normalize(input.normal);
     float3 eye = normalize(uEye.xyz - input.worldPosition);
@@ -1033,6 +1056,7 @@ void ClosestHit(inout RayPayload payload, HitAttributes attributes)
         objectMeshes_.clear();
         rasterConstantBuffers_.clear();
         picker_.Shutdown();
+        gridPipeline_.Reset();
         pipeline_.Reset();
         rootSignature_.Reset();
         rayObjectBuffer_.Reset();
@@ -1130,6 +1154,8 @@ void ClosestHit(inout RayPayload payload, HitAttributes attributes)
         const auto view = camera.View();
         const auto projection = camera.Projection(static_cast<float>(width_)
             / static_cast<float>(height_));
+        DrawGrid(camera, view, projection);
+        commandList_->SetPipelineState(pipeline_.Get());
         for (const auto& object : scene.Objects())
         {
             if (object.Visible())
@@ -1339,6 +1365,14 @@ void ClosestHit(inout RayPayload payload, HitAttributes attributes)
             IID_PPV_ARGS(&pipeline_))))
         {
             error = "DX12 图形管线创建失败";
+            return false;
+        }
+        // 辅助网格先画且不写深度，地面和下方物体仍可正常覆盖它。
+        pipeline.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ZERO;
+        if (FAILED(device_->CreateGraphicsPipelineState(&pipeline,
+            IID_PPV_ARGS(&gridPipeline_))))
+        {
+            error = "DX12 网格管线创建失败";
             return false;
         }
         return true;
@@ -2003,9 +2037,11 @@ void ClosestHit(inout RayPayload payload, HitAttributes attributes)
         const auto forward = glm::normalize(camera.Target() - camera.Position());
         const auto right = glm::normalize(glm::cross(forward, camera.Up()));
         const auto up = glm::normalize(glm::cross(right, forward));
-        const float halfHeight = std::tan(glm::radians(camera.Fov()) * 0.5f);
-        const float halfWidth = halfHeight * static_cast<float>(width_)
-            / static_cast<float>(height_);
+        // FOV 对应长边，与 CPU 和 GLSL 保持一致。
+        const float aspect = static_cast<float>(width_) / static_cast<float>(height_);
+        const float halfView = std::tan(glm::radians(camera.Fov()) * 0.5f);
+        const float halfWidth = halfView * std::min(1.0f, aspect);
+        const float halfHeight = halfView / std::max(1.0f, aspect);
         RayCameraGpu constants{};
         constants.origin = glm::vec4(camera.Position(), 1.0f);
         constants.forward = glm::vec4(forward, 0.0f);
@@ -2075,6 +2111,33 @@ void ClosestHit(inout RayPayload payload, HitAttributes attributes)
         Shutdown();
     }
 
+    void Dx12Renderer::DrawGrid(const Camera& camera, const glm::mat4& view,
+                                const glm::mat4& projection)
+    {
+        RasterConstantsGpu values{};
+        values.model = glm::scale(glm::mat4(1.0f), glm::vec3(kGridExtent, 1.0f, kGridExtent));
+        values.mvp = projection * view * values.model;
+        values.color = glm::vec4(kCornflowerBlue[0], kCornflowerBlue[1], kCornflowerBlue[2], 1.0f);
+        values.eye = glm::vec4(camera.Position(), 1.0f);
+
+        std::array<std::uint8_t, kRasterBufferSize> bytes{};
+        std::memcpy(bytes.data(), &values, sizeof(values));
+        Microsoft::WRL::ComPtr<ID3D12Resource> constantBuffer;
+        std::string error;
+        if (!CreateBuffer(bytes.data(), bytes.size(), constantBuffer, error))
+        {
+            return;
+        }
+
+        // 与对象常量一起保留到 fence 完成，避免 GPU 读取已释放资源。
+        rasterConstantBuffers_.push_back(constantBuffer);
+        commandList_->SetPipelineState(gridPipeline_.Get());
+        commandList_->SetGraphicsRootConstantBufferView(0, constantBuffer->GetGPUVirtualAddress());
+        commandList_->IASetVertexBuffers(0, 1, &plane_.vertexView);
+        commandList_->IASetIndexBuffer(&plane_.indexView);
+        commandList_->DrawIndexedInstanced(plane_.indexCount, 1, 0, 0, 0);
+    }
+
     void Dx12Renderer::DrawObject(const SceneObject& object, const Scene& scene,
                                   const Camera& camera, const glm::mat4& view,
                                   const glm::mat4& projection)
@@ -2096,7 +2159,7 @@ void ClosestHit(inout RayPayload payload, HitAttributes attributes)
                 material.Roughness(), 0.0f),
             glm::vec4(scene.Light().Position(), 1.0f),
             glm::vec4(scene.Light().Intensity(), 1.0f),
-            glm::vec4(camera.Position(), 1.0f),
+            glm::vec4(camera.Position(), 0.0f),
             glm::inverse(pattern.GetTransform().Matrix()),
             pattern.GetTransform().Matrix(),
             glm::vec4(pattern.A(), gradientRepeats),
@@ -2107,8 +2170,7 @@ void ClosestHit(inout RayPayload payload, HitAttributes attributes)
                 noise.enabled() ? 1.0f : 0.0f, noise.strength())
         };
 
-        constexpr std::size_t kConstantBufferSize = 512;
-        std::array<std::uint8_t, kConstantBufferSize> bytes{};
+        std::array<std::uint8_t, kRasterBufferSize> bytes{};
         std::memcpy(bytes.data(), &values, sizeof(values));
         Microsoft::WRL::ComPtr<ID3D12Resource> constantBuffer;
         std::string error;
@@ -2135,9 +2197,11 @@ void ClosestHit(inout RayPayload payload, HitAttributes attributes)
         {
             auto& cached = objectMeshes_[object.Id()];
             // 场景切换会复用 ID，模型路径变化时重建 GPU 缓冲。
-            if (cached.modelPath != object.ModelPath())
+            if (cached.modelPath != object.ModelPath()
+                || cached.source.lock() != object.Geometry())
             {
                 cached = {};
+                cached.source = object.Geometry();
             }
 
             if (!cached.vertexBuffer)

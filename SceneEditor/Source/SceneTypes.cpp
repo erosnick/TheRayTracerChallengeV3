@@ -132,14 +132,34 @@ namespace scene_editor
     float SceneObject::Radius() const { return radius_; }
     glm::vec2& SceneObject::PlaneSize() { return planeSize_; }
     const glm::vec2& SceneObject::PlaneSize() const { return planeSize_; }
+    void SceneObject::SetPart(const std::string& path, std::size_t index, const model::Parts& parts)
+    {
+        geometry_ = parts.at(index);
+        modelPath_ = path;
+        partIndex_ = index;
+        material_.Color() = geometry_->color;
+        material_.Ambient() = geometry_->ambient;
+        material_.Diffuse() = geometry_->diffuse;
+        material_.Specular() = geometry_->specular;
+        material_.Shininess() = geometry_->shininess;
+        material_.Transparency() = geometry_->transparency;
+        material_.RefractiveIndex() = geometry_->ior;
+        material_.PbrEnabled() = true;
+        material_.Metallic() = geometry_->metallic;
+        material_.Roughness() = geometry_->roughness;
+    }
+
+    std::size_t SceneObject::PartIndex() const { return partIndex_; }
+    const std::shared_ptr<const model::Part>& SceneObject::Geometry() const { return geometry_; }
+
     std::string& SceneObject::ModelPath() { return modelPath_; }
     const std::string& SceneObject::ModelPath() const { return modelPath_; }
     std::vector<glm::vec3>& SceneObject::MeshPositions() { return meshPositions_; }
-    const std::vector<glm::vec3>& SceneObject::MeshPositions() const { return meshPositions_; }
+    const std::vector<glm::vec3>& SceneObject::MeshPositions() const { return geometry_ ? geometry_->positions : meshPositions_; }
     std::vector<glm::vec3>& SceneObject::MeshNormals() { return meshNormals_; }
-    const std::vector<glm::vec3>& SceneObject::MeshNormals() const { return meshNormals_; }
+    const std::vector<glm::vec3>& SceneObject::MeshNormals() const { return geometry_ ? geometry_->normals : meshNormals_; }
     std::vector<std::uint32_t>& SceneObject::MeshIndices() { return meshIndices_; }
-    const std::vector<std::uint32_t>& SceneObject::MeshIndices() const { return meshIndices_; }
+    const std::vector<std::uint32_t>& SceneObject::MeshIndices() const { return geometry_ ? geometry_->indices : meshIndices_; }
 
     glm::vec3& Camera::Position() { return position_; }
     glm::vec3& Camera::Target() { return target_; }
@@ -319,9 +339,12 @@ namespace scene_editor
                 || current.radius_ != saved.radius_
                 || !Same(current.planeSize_, saved.planeSize_)
                 || current.modelPath_ != saved.modelPath_
-                || current.meshPositions_ != saved.meshPositions_
-                || current.meshNormals_ != saved.meshNormals_
-                || current.meshIndices_ != saved.meshIndices_)
+                || current.partIndex_ != saved.partIndex_
+                // 不可变部件在快照间共享，只有来源不同才比较顶点。
+                || ((!current.geometry_ || current.geometry_ != saved.geometry_)
+                    && (current.MeshPositions() != saved.MeshPositions()
+                        || current.MeshNormals() != saved.MeshNormals()
+                        || current.MeshIndices() != saved.MeshIndices())))
             {
                 return false;
             }
@@ -433,7 +456,7 @@ namespace scene_editor
         {
             return "Plane";
         }
-        return type == ObjectType::Cube ? "Cube" : "OBJ";
+        return type == ObjectType::Cube ? "Cube" : "Mesh";
     }
 
     const char* PatternTypeName(PatternType type)

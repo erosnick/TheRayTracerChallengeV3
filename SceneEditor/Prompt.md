@@ -1627,3 +1627,41 @@ extId`。
 **验证**　VS18 Release x64 全解决方案构建通过。Chapter5～11 RunTest 全通过，共 156 用例、390 断言，其中新增 OBJ 三角形和解析立方体的 PBR 联合加载检查。RTX 2060 四条 GPU 路径通过网格缓存重置、模型替换、快照恢复及删除恢复检查。六预设、Pattern 保留、YAML 往返检查通过。混合场景验证 Plane、Cube、Mesh、Sphere、PBR、立方体和网格拾取及拾取未命中。立方体 Cornell 场景在三种分辨率、四条 GPU 路径的输出与合并前逐像素一致。Chapter11 完成 OBJ、立方体 Cornell、PBR 预设和混合场景的 320×240 CPU 渲染；Chapter7 完成不含平面的混合场景渲染。
 
 **验收与边界**　五路径离屏对比图位于 E:/Temp/User/RTC-obj-merge/merged-five-paths.png，探针及其他输出在同目录。保留原有横屏视角差异、光栅无阴影及 CPU OBJ 优先采用 MTL 参数的行为，尚未实现五路径逐像素一致。未手动操作确认框。原有本地场景、IDE 状态与 cgltf 目录不提交，暂存副本保留。
+
+### 70 · 2026-12-30 · glTF 分支原始实施记录
+
+> 回到主干创建 gltf-import 分支，添加 glTF 文件支持和三角形求交。
+
+**分析**　使用 cgltf 解析 glTF 2.0，复用四条 GPU 路径和 CPU Triangle。当前范围支持节点层级变换、POSITION、NORMAL、索引、多个 primitive 和 PBR 基础材质，不加入纹理、动画、skin、morph。
+
+**实施**　新增 ThirdParty/cgltf 子模块和 ModelImport 共享加载模块。模型部件使用不可变几何数据，SceneEditor 的 YAML 保存 model 与 part，加载时恢复部件和材质。CPU Chapter7、Chapter9、Chapter11 将部件拆为 Triangle。OpenGL Raster、GLSL Compute、DX12 Raster、DXR 复用 Mesh 三角形路径。新增 SceneEditor/models/cube.gltf 和 gltf_scene.yaml。DXR 视场计算与显示输出保持路径一致。
+
+**验证**
+
+- Release 构建通过：SceneEditor、Chapter5、Chapter7、Chapter9、Chapter10、Chapter11。
+- RunTest 通过：Chapter5 109 条断言，Chapter9 25 条断言。
+- glTF CPU 场景运行并输出 PPM。
+- SceneEditor YAML 保存后重新加载，部件数和颜色保持。
+- GPU 探针在 NVIDIA RTX 2060 上完成 OpenGL、GLSL、DX12 Raster、DXR 渲染。
+- 验收图：E:/Temp/User/RTC-validation-1230/gltf-after.png。
+
+**限制**　未加入纹理和法线贴图。DXR 仍使用全局 AABB 与线性对象遍历。GLSL/DXR 探针的选取坐标验证仍需在编辑器交互中复核。
+
+
+### 71 · 2026-12-30 · 合并 glTF 并补齐 DX12 辅助网格
+
+> 把gltf分支合入main，并且DX12后端场景中没有网格
+>
+> 确认“网格”指缺少 OpenGL 视口中的地面辅助网格线。
+
+**方案**　以合并提交整合 gltf-import，保留 OBJ、解析 Cube、PBR、预设、路径标签及缓存修复。仅 DX12 Raster 增加辅助网格，光追路径不显示。
+
+**实施**　保留 OBJ 数组与 glTF 共享不可变部件，缓存同时核对路径和部件来源。YAML 区分 obj/gltf 并保存相对路径、part 和材质覆盖。glTF 金属度、粗糙度传入现有 PBR，CPU 保留显式 YAML 覆盖。修正带引号模型路径读取，保留分支中的 Chapter7 编辑器相机适配和 DXR 长边 FOV 修复。
+
+DX12 网格复用平面几何与常量布局，eye.w 标记网格绘制。单独 PSO 禁止深度写入，先画网格再画对象。范围、世界空间单位刻度、轴色、导数线宽和距离淡出沿用 OpenGL。网格不进入场景、YAML、拾取或光追。
+
+**验证**　VS18 Release x64 全解决方案通过。Chapter5～11 RunTest 共 158 用例、408 断言通过，新增 glTF PBR 读取、part 选择、带引号路径及 YAML 材质覆盖检查。RTX 2060 四条 GPU 路径通过混合 Sphere/Cube/OBJ/glTF 渲染、重复帧、同 ID 同路径切换部件、新建后导入、重新加载、删除恢复和尺寸恢复。两条光栅路径通过 glTF 拾取与未命中检查。OBJ 缓存、六预设、Pattern 保留、快照与 YAML 往返回归通过。Chapter7 和 Chapter11 均输出 480×360 混合场景 PPM。
+
+**出图**　E:/Temp/User/RTC-gltf-merge/five-paths.png 为四 GPU 与 CPU 对比，grid-parity.png 验证网格及下方物体不被网格遮挡，均已目视检查。空场景网格 GL/DX12 最大通道差 1/255，平均差 0.00179/255。探针、日志与原始 PPM 同目录。
+
+**边界**　Windows 界面自动化包 @oai/sky 缺失，未操作编辑器文件对话框或工具栏。glTF 沿用无纹理、无动画范围，DXR 仍使用全局 AABB 与线性遍历。CPU OBJ 沿用 MTL 优先。原有场景、Test.yaml、IDE 状态不提交，合并前备份保留。

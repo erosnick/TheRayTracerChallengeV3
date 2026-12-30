@@ -21,3 +21,6 @@
 [submodule "ThirdParty/fast_obj"]
 	path = ThirdParty/fast_obj
 	url = https://github.com/thisistherk/fast_obj.git
+[submodule "ThirdParty/cgltf"]
+	path = ThirdParty/cgltf
+	url = https://github.com/jkuhlmann/cgltf.git

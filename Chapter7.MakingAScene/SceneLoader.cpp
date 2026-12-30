@@ -7,6 +7,8 @@
 #pragma warning(disable: 4996)
 #define FAST_OBJ_IMPLEMENTATION
 #include "../ThirdParty/fast_obj/fast_obj.h"
+#include "../ModelImport/Model.h"
+#include <optional>
 
 #include <fstream>
 #include <sstream>
@@ -21,13 +23,18 @@ namespace
 struct ObjectData
 {
     std::string type = "sphere";
+    std::optional<double> ambient;
+    std::optional<double> shininess;
+    std::optional<double> transparency;
+    std::optional<double> refractiveIndex;
+    std::optional<bool> pbrEnabled;
+    std::optional<double> metallic;
+    std::optional<double> roughness;
     std::string model;
-    Color color = Color(1, 1, 1);
-    double diffuse = 0.9;
-    double specular = 0.9;
-    bool pbrEnabled = false;
-    double metallic = 0.0;
-    double roughness = 0.5;
+    std::optional<std::size_t> part;
+    std::optional<Color> color;
+    std::optional<double> diffuse;
+    std::optional<double> specular;
     Matrix<4> transform = Matrix<4>::identity();
 };
 
@@ -137,6 +144,31 @@ void applyObject(ObjectData& object, const std::string& key, const std::string& 
     else if (key == "model")
     {
         object.model = value;
+        if (value.size() >= 2 && (value.front() == '\"' || value.front() == '\'')
+            && value.back() == value.front())
+        {
+            object.model = value.substr(1, value.size() - 2);
+        }
+    }
+    else if (key == "part")
+    {
+        object.part = std::stoull(value);
+    }
+    else if (key == "ambient")
+    {
+        object.ambient = scalar("x:" + value);
+    }
+    else if (key == "shininess")
+    {
+        object.shininess = scalar("x:" + value);
+    }
+    else if (key == "transparency")
+    {
+        object.transparency = scalar("x:" + value);
+    }
+    else if (key == "refractiveIndex")
+    {
+        object.refractiveIndex = scalar("x:" + value);
     }
     else if (key == "color")
     {
@@ -168,6 +200,7 @@ void applyObject(ObjectData& object, const std::string& key, const std::string& 
         object.transform = object.transform * transformStep(key, value);
     }
 }
+
 }
 
 LoadedScene loadScene(const std::filesystem::path& path)
@@ -188,6 +221,7 @@ LoadedScene loadScene(const std::filesystem::path& path)
     Color lightIntensity(1, 1, 1);
     std::vector<ObjectData> objects;
     ObjectData* currentObject = nullptr;
+    bool editorCamera = false;
     bool inTransform = false;
     std::string line;
 
@@ -253,6 +287,10 @@ LoadedScene loadScene(const std::filesystem::path& path)
         {
             applyObject(*currentObject, operation, value);
         }
+        else if (key == "version")
+        {
+            editorCamera = value == "1";
+        }
         else if (key == "horizontal_size")
         {
             horizontalSize = static_cast<std::size_t>(std::stoul(value));
@@ -294,18 +332,33 @@ LoadedScene loadScene(const std::filesystem::path& path)
 
     LoadedScene scene;
     scene.camera = std::make_unique<Camera>(horizontalSize, verticalSize, fieldOfView);
-    scene.camera->setTransform(viewTransform(from, to, up));
+    auto view = viewTransform(from, to, up);
+    if (editorCamera)
+    {
+        // 编辑器相机的 X 轴与书中的像素坐标方向相反。
+        const double axis = magnitude(vector(view(0, 0), view(0, 1), view(0, 2)));
+        if (!(axis > 0.0))
+        {
+            throw std::runtime_error("Invalid editor camera orientation");
+        }
+        view = scaling(-1 / axis, 1 / axis, 1) * view;
+    }
+    scene.camera->setTransform(view);
     scene.world.setLight(pointLight(lightPosition, lightIntensity));
 
     for (const ObjectData& data : objects)
     {
         Material material;
-        material.setColor(data.color);
-        material.setDiffuse(data.diffuse);
-        material.setSpecular(data.specular);
-        material.setPbrEnabled(data.pbrEnabled);
-        material.setMetallic(std::clamp(data.metallic, 0.0, 1.0));
-        material.setRoughness(std::clamp(data.roughness, 0.04, 1.0));
+        material.setColor(data.color.value_or(Color(1, 1, 1)));
+        material.setDiffuse(data.diffuse.value_or(0.9));
+        material.setSpecular(data.specular.value_or(0.9));
+        material.setAmbient(data.ambient.value_or(0.1));
+        material.setShininess(data.shininess.value_or(200.0));
+        material.setTransparency(data.transparency.value_or(0.0));
+        material.setRefractiveIndex(data.refractiveIndex.value_or(1.0));
+        material.setPbrEnabled(data.pbrEnabled.value_or(false));
+        material.setMetallic(std::clamp(data.metallic.value_or(0.0), 0.0, 1.0));
+        material.setRoughness(std::clamp(data.roughness.value_or(0.5), 0.04, 1.0));
 
         if (data.type == "cube")
         {
@@ -367,6 +420,49 @@ LoadedScene loadScene(const std::filesystem::path& path)
             continue;
         }
 
+        if (data.type == "gltf")
+        {
+            const auto parts = model::Load(path.parent_path() / data.model);
+            if (data.part && *data.part >= parts.size())
+            {
+                throw std::runtime_error("Invalid model part");
+            }
+
+            // YAML 只覆盖显式给出的材质参数。
+            for (std::size_t i = 0; i < parts.size(); ++i)
+            {
+                if (data.part && i != *data.part)
+                {
+                    continue;
+                }
+                const auto& part = *parts[i];
+                auto surface = material;
+                surface.setColor(data.color.value_or(Color(part.color.x, part.color.y, part.color.z)));
+                surface.setAmbient(data.ambient.value_or(part.ambient));
+                surface.setDiffuse(data.diffuse.value_or(part.diffuse));
+                surface.setSpecular(data.specular.value_or(part.specular));
+                surface.setShininess(data.shininess.value_or(part.shininess));
+                surface.setTransparency(data.transparency.value_or(part.transparency));
+                surface.setRefractiveIndex(data.refractiveIndex.value_or(part.ior));
+                surface.setPbrEnabled(data.pbrEnabled.value_or(true));
+                surface.setMetallic(std::clamp(data.metallic.value_or(part.metallic), 0.0, 1.0));
+                surface.setRoughness(std::clamp(data.roughness.value_or(part.roughness), 0.04, 1.0));
+
+                const auto vertex = [&](std::size_t offset)
+                {
+                    const auto& v = part.positions[part.indices[offset]];
+                    return point(v.x, v.y, v.z);
+                };
+                for (std::size_t j = 0; j + 2 < part.indices.size(); j += 3)
+                {
+                    Triangle triangle(vertex(j), vertex(j + 1), vertex(j + 2));
+                    triangle.setMaterial(surface);
+                    triangle.setTransform(data.transform);
+                    scene.world.addObject(std::move(triangle));
+                }
+            }
+            continue;
+        }
         if (data.type != "sphere")
         {
             throw std::runtime_error("Unknown scene object type: " + data.type);

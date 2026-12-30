@@ -33,6 +33,7 @@ namespace scene_editor
         struct Mesh
         {
             std::string modelPath;
+            std::weak_ptr<const model::Part> source;
             GLuint vao = 0;
             GLuint vbo = 0;
             GLuint ebo = 0;

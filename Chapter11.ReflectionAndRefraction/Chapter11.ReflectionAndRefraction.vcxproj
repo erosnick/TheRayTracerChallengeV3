@@ -218,6 +218,7 @@
     <ClCompile Include="..\Chapter8.Shadows\ShadowWorld.cpp" />
     <ClCompile Include="..\Chapter9.Planes\SceneLoader.cpp" />
     <ClCompile Include="..\Chapter10.Patterns\Patterns.cpp" />
+    <ClCompile Include="../ModelImport/Gltf.cpp" />
     <ClCompile Include="main.cpp">
       <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='RunTest|Win32'">true</ExcludedFromBuild>
       <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='RunTest|x64'">true</ExcludedFromBuild>

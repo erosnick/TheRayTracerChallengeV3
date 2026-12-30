@@ -114,3 +114,49 @@ SCENARIO("A scene loads PBR materials on an OBJ triangle and a cube")
     CHECK(cube.roughness() == 0.3);
     std::filesystem::remove_all(folder);
 }
+
+SCENARIO("glTF loads indexed and unindexed primitives with independent materials")
+{
+    const auto folder = std::filesystem::path(__FILE__).parent_path().parent_path();
+    const auto scene = loadScene(folder / "SceneEditor/gltf_scene.yaml");
+    const auto& objects = scene.world.objects();
+    REQUIRE(objects.size() == 12);
+    CHECK(objects.front()->material().color() == Color(0.2, 0.55, 0.9));
+    CHECK(objects.back()->material().color() == Color(0.95, 0.4, 0.08));
+    CHECK(objects.front()->material().pbrEnabled());
+    CHECK(std::abs(objects.front()->material().metallic() - 0.1) < 1e-6);
+    CHECK(std::abs(objects.front()->material().roughness() - 0.35) < 1e-6);
+    const auto hits = scene.world.intersect(Ray(point(0.2, 3, 0), vector(0, -1, 0)));
+    REQUIRE(hits.size() == 2);
+    CHECK(hits.front().t() == 2);
+}
+
+SCENARIO("glTF part selection preserves YAML material overrides")
+{
+    const auto ticks = std::chrono::steady_clock::now().time_since_epoch().count();
+    const auto path = std::filesystem::temp_directory_path()
+        / ("ray-gltf-" + std::to_string(ticks) + ".yaml");
+    const auto model = std::filesystem::path(__FILE__).parent_path().parent_path()
+        / "SceneEditor/models/cube.gltf";
+    {
+        std::ofstream output(path);
+        REQUIRE(output.good());
+        output << "camera:\n  horizontal_size: 1\n  vertical_size: 1\n"
+            << "  field_of_view: 1\n  from: [0, 3, 0]\n  to: [0, 0, 0]\n"
+            << "  up: [0, 0, 1]\nobjects:\n  - type: gltf\n"
+            << "    model: \"" << model.generic_string() << "\"\n"
+            << "    part: 1\n    color: [0.3, 0.6, 0.2]\n"
+            << "    pbrEnabled: false\n    metallic: 0.7\n    roughness: 0.25\n";
+    }
+
+    const auto scene = loadScene(path);
+    REQUIRE(scene.world.objects().size() == 2);
+    for (const auto& object : scene.world.objects())
+    {
+        CHECK(object->material().color() == Color(0.3, 0.6, 0.2));
+        CHECK_FALSE(object->material().pbrEnabled());
+        CHECK(object->material().metallic() == 0.7);
+        CHECK(object->material().roughness() == 0.25);
+    }
+    std::filesystem::remove(path);
+}

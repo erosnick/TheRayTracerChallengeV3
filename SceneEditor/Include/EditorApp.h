@@ -54,6 +54,7 @@ namespace scene_editor
         bool SelectBackend(RenderBackend backend, std::string& error);
         void AddObject(ObjectType type);
         bool ObjFile();
+        bool GltfFile();
         glm::vec3 NextColor();
         void BeginRename();
         void CommitRename();

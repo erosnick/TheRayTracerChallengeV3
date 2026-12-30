@@ -47,6 +47,7 @@ namespace scene_editor
         struct Mesh
         {
             std::string modelPath;
+            std::weak_ptr<const model::Part> source;
             // 球体和平面各保留一份静态网格，实例变换由每次绘制的根常量提供。
             Microsoft::WRL::ComPtr<ID3D12Resource> vertexBuffer;
             Microsoft::WRL::ComPtr<ID3D12Resource> indexBuffer;
@@ -80,6 +81,7 @@ namespace scene_editor
         void RenderRay(const Scene& scene, const Camera& camera);
         void ReleaseTarget();
         void ReleaseDevice();
+        void DrawGrid(const Camera& camera, const glm::mat4& view, const glm::mat4& projection);
         void DrawObject(const SceneObject& object, const Scene& scene, const Camera& camera,
                         const glm::mat4& view, const glm::mat4& projection);
         void UploadDisplayTexture();
@@ -117,6 +119,7 @@ namespace scene_editor
         // 光栅管线使用传统图形 PSO，DXR 管线使用 State Object。
         Microsoft::WRL::ComPtr<ID3D12RootSignature> rootSignature_;
         Microsoft::WRL::ComPtr<ID3D12PipelineState> pipeline_;
+        Microsoft::WRL::ComPtr<ID3D12PipelineState> gridPipeline_;
         Microsoft::WRL::ComPtr<ID3D12Device5> rayDevice_;
         Microsoft::WRL::ComPtr<ID3D12RootSignature> rayRootSignature_;
         Microsoft::WRL::ComPtr<ID3D12StateObject> rayState_;
