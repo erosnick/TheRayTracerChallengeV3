@@ -541,6 +541,15 @@ LoadedScene loadScene(const std::filesystem::path& path)
             continue;
         }
 
+        if (data.type == "cube")
+        {
+            Cube cube;
+            cube.setMaterial(material);
+            cube.setTransform(data.transform);
+            scene.world.addObject(std::move(cube));
+            continue;
+        }
+
         throw std::runtime_error("Unknown scene object type: " + data.type);
     }
 

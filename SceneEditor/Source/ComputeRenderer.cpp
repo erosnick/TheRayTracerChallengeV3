@@ -14,6 +14,7 @@ namespace scene_editor
         constexpr GLuint kImageBinding = 0;
         constexpr int kSphere = 0;
         constexpr int kPlane = 1;
+        constexpr int kCube = 2;
         constexpr float kSphereHalfExtent = 1.0f;
         constexpr float kPlaneHalfExtent = 0.5f;
         constexpr char kComputeSource[] = R"(
@@ -57,6 +58,7 @@ uniform int uObjectCount;
 
 const int kSphere = 0;
 const int kPlane = 1;
+const int kCube = 2;
 const int kStripe = 1;
 const int kGradient = 2;
 const int kRing = 3;
@@ -151,6 +153,39 @@ vec3 patternAt(ObjectData object, vec3 worldPosition)
     return mod(cell, 2.0) == 0.0 ? object.patternA.rgb : object.patternB.rgb;
 }
 
+bool cubeInterval(vec3 origin, vec3 direction, out float entry, out float exitDistance)
+{
+    const float extent = 1.0;
+    const float rayLimit = 1e30;
+    entry = -rayLimit;
+    exitDistance = rayLimit;
+    for (int axis = 0; axis < 3; ++axis)
+    {
+        const float start = origin[axis];
+        const float step = direction[axis];
+
+        // 平行时只判断起点是否落在这一轴的范围内，避免除以零。
+        if (step == 0.0)
+        {
+            if (abs(start) > extent)
+            {
+                return false;
+            }
+            continue;
+        }
+
+        const float first = (-extent - start) / step;
+        const float second = (extent - start) / step;
+        entry = max(entry, min(first, second));
+        exitDistance = min(exitDistance, max(first, second));
+        if (entry > exitDistance)
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
 bool findHit(vec3 origin, vec3 direction, float maxDistance, out Hit closest)
 {
     bool found = false;
@@ -188,6 +223,30 @@ bool findHit(vec3 origin, vec3 direction, float maxDistance, out Hit closest)
             if (abs(localPosition.x) > 0.5 || abs(localPosition.z) > 0.5)
             {
                 distance = -1.0;
+            }
+        }
+        else if (object.type.x == kCube)
+        {
+            float nearDistance;
+            float farDistance;
+            if (cubeInterval(localOrigin, localDirection, nearDistance, farDistance))
+            {
+                distance = nearDistance > kRayEpsilon ? nearDistance : farDistance;
+                vec3 localPosition = localOrigin + localDirection * distance;
+                vec3 absolutePosition = abs(localPosition);
+                if (absolutePosition.x >= absolutePosition.y
+                    && absolutePosition.x >= absolutePosition.z)
+                {
+                    localNormal = vec3(sign(localPosition.x), 0.0, 0.0);
+                }
+                else if (absolutePosition.y >= absolutePosition.z)
+                {
+                    localNormal = vec3(0.0, sign(localPosition.y), 0.0);
+                }
+                else
+                {
+                    localNormal = vec3(0.0, 0.0, sign(localPosition.z));
+                }
             }
         }
 
@@ -500,7 +559,7 @@ void main()
             {
                 model = glm::scale(model, glm::vec3(object.Radius()));
             }
-            else
+            else if (object.Type() == ObjectType::Plane)
             {
                 const auto size = object.PlaneSize();
                 model = glm::scale(model, glm::vec3(size.x, 1.0f, size.y));
@@ -518,12 +577,14 @@ void main()
                     material.Roughness(), 0.0f),
                 glm::vec4(material.Pattern().A(), 1.0f),
                 glm::vec4(material.Pattern().B(), 1.0f),
-                glm::vec4(object.Type() == ObjectType::Sphere ? kSphereHalfExtent : kPlaneHalfExtent,
+                glm::vec4(object.Type() == ObjectType::Sphere ? kSphereHalfExtent
+                    : object.Type() == ObjectType::Plane ? kPlaneHalfExtent : 1.0f,
                     std::abs(object.GetTransform().Scale().x), 0.0f, 0.0f),
                 glm::vec4(material.Pattern().Noise().enabled() ? 1.0f : 0.0f,
                     material.Pattern().Noise().strength(), material.Pattern().Noise().frequency(), 0.0f),
                 glm::vec4(material.Reflective(), material.Transparency(), material.RefractiveIndex(), 0.0f),
-                glm::ivec4(object.Type() == ObjectType::Sphere ? kSphere : kPlane,
+                glm::ivec4(object.Type() == ObjectType::Sphere ? kSphere
+                    : object.Type() == ObjectType::Plane ? kPlane : kCube,
                     material.Pattern().Enabled() ? static_cast<int>(material.Pattern().Type()) + 1 : 0,
                     0, 0)
             });

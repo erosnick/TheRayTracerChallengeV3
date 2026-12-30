@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 namespace raytracer
 {
@@ -12,6 +13,25 @@ namespace
 constexpr Tuple sphereCenter = point(0, 0, 0);
 constexpr double radiusSquared = 1.0;
 constexpr double glassIndex = 1.5;
+constexpr double cubeMin = -1.0;
+constexpr double cubeMax = 1.0;
+
+std::pair<double, double> checkAxis(double origin, double direction)
+{
+    if (std::abs(direction) < detail::epsilon)
+    {
+        return {(origin < cubeMin || origin > cubeMax)
+                    ? std::numeric_limits<double>::infinity()
+                    : -std::numeric_limits<double>::infinity(),
+                (origin < cubeMin || origin > cubeMax)
+                    ? -std::numeric_limits<double>::infinity()
+                    : std::numeric_limits<double>::infinity()};
+    }
+
+    const double first = (cubeMin - origin) / direction;
+    const double second = (cubeMax - origin) / direction;
+    return {std::min(first, second), std::max(first, second)};
+}
 }
 
 Material::Material(const Material& other)
@@ -166,6 +186,37 @@ Sphere glassSphere()
     sphere.setMaterial(material);
 
     return sphere;
+}
+
+Intersections Cube::localIntersect(const Ray& local) const
+{
+    const auto x = checkAxis(local.origin().x(), local.direction().x());
+    const auto y = checkAxis(local.origin().y(), local.direction().y());
+    const auto z = checkAxis(local.origin().z(), local.direction().z());
+    const double minimum = std::max({x.first, y.first, z.first});
+    const double maximum = std::min({x.second, y.second, z.second});
+    if (minimum > maximum)
+    {
+        return {};
+    }
+
+    return {{minimum, *this}, {maximum, *this}};
+}
+
+Tuple Cube::localNormalAt(const Tuple& localPoint) const
+{
+    const double maximum = std::max({std::abs(localPoint.x()),
+                                     std::abs(localPoint.y()),
+                                     std::abs(localPoint.z())});
+    if (maximum == std::abs(localPoint.x()))
+    {
+        return vector(localPoint.x(), 0, 0);
+    }
+    if (maximum == std::abs(localPoint.y()))
+    {
+        return vector(0, localPoint.y(), 0);
+    }
+    return vector(0, 0, localPoint.z());
 }
 
 Tuple Plane::localNormalAt(const Tuple&) const

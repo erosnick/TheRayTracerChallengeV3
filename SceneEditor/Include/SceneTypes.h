@@ -24,7 +24,8 @@ namespace scene_editor
     enum class ObjectType
     {
         Sphere,
-        Plane
+        Plane,
+        Cube
     };
 
     enum class PatternType

@@ -49,7 +49,7 @@ namespace scene_editor
         constexpr char kDeletePopup[] = "Delete object?";
         constexpr std::size_t kHistoryLimit = 50;
         constexpr float kZoomDistance = 0.5f;
-        constexpr char kFpsFormat[] = "%.1f FPS";
+        constexpr char kFpsFormat[] = "%s  |  %.1f FPS";
         constexpr float kFpsOverlayMargin = 8.0f;
         constexpr float kFpsOverlayPadding = 5.0f;
         constexpr float kFpsOverlayRounding = 4.0f;
@@ -130,10 +130,10 @@ namespace scene_editor
             return clicked;
         }
 
-        void DrawFps(const ImVec2& origin)
+        void DrawFps(const ImVec2& origin, const char* path)
         {
-            char label[32]{};
-            std::snprintf(label, std::size(label), kFpsFormat, ImGui::GetIO().Framerate);
+            char label[64]{};
+            std::snprintf(label, std::size(label), kFpsFormat, path, ImGui::GetIO().Framerate);
             const ImVec2 textSize = ImGui::CalcTextSize(label);
             const ImVec2 min{origin.x + kFpsOverlayMargin, origin.y + kFpsOverlayMargin};
             const ImVec2 max{min.x + textSize.x + kFpsOverlayPadding * 2,
@@ -521,6 +521,11 @@ namespace scene_editor
         {
             AddObject(ObjectType::Plane);
         }
+        ImGui::SameLine();
+        if (ImGui::Button("+ Cube"))
+        {
+            AddObject(ObjectType::Cube);
+        }
 
         ImGui::SameLine();
         DrawPalette();
@@ -746,7 +751,7 @@ namespace scene_editor
         DrawLightMarker(origin, size);
         DrawGizmo(origin, size);
         HandleViewportInput(hovered, origin, size);
-        DrawFps(origin);
+        DrawFps(origin, backend_ == RenderBackend::OpenGL ? "OpenGL Raster" : "DX12 Raster");
         ImGui::End();
     }
 
@@ -783,7 +788,7 @@ namespace scene_editor
         rayBackend_->Render(scene_, camera_);
         ImGui::Image(static_cast<ImTextureID>(rayBackend_->Texture()), size, {0, 1}, {1, 0});
         DrawLightMarker(origin, size);
-        DrawFps(origin);
+        DrawFps(origin, backend_ == RenderBackend::Dx12RayTracing ? "DXR" : "GLSL Compute");
         ImGui::End();
     }
 
@@ -810,7 +815,7 @@ namespace scene_editor
         if (!object)
         {
             ImGui::TextDisabled("No selection");
-            ImGui::TextWrapped("Add a sphere or plane, or select an object or light.");
+        ImGui::TextWrapped("Add a sphere, plane or cube, or select an object or light.");
             ImGui::End();
             return;
         }
@@ -833,7 +838,7 @@ namespace scene_editor
         {
             ImGui::DragFloat("Radius", &object->Radius(), kFineStep, kMinScale, kMaxSize, "%.3f", kClamp);
         }
-        else
+        else if (object->Type() == ObjectType::Plane)
         {
             ImGui::DragFloat2("Size X / Z", &object->PlaneSize().x, kDragStep, kMinScale, kMaxSize, "%.2f", kClamp);
         }

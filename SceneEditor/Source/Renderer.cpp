@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cmath>
+#include <limits>
 #include <vector>
 
 #include <glm/gtc/matrix_inverse.hpp>
@@ -16,6 +17,7 @@ namespace scene_editor
         constexpr int kSphereRings = 24;
         constexpr float kSphereHalfExtent = 1.0f;
         constexpr float kPlaneHalfExtent = 0.5f;
+        constexpr float kCubeHalfExtent = 1.0f;
         constexpr float kGridExtent = 200.0f;
         constexpr float kParallelEpsilon = 1e-6f;
         constexpr float kPi = 3.14159265358979323846f;
@@ -290,7 +292,10 @@ void main()
         {
             const auto size = object.PlaneSize();
             const auto dimensions = object.Type() == ObjectType::Sphere
-                ? glm::vec3(object.Radius()) : glm::vec3(size.x, 1.0f, size.y);
+                ? glm::vec3(object.Radius())
+                : object.Type() == ObjectType::Plane
+                    ? glm::vec3(size.x, 1.0f, size.y)
+                    : glm::vec3(1.0f);
             return glm::scale(object.GetTransform().Matrix(), dimensions);
         }
     }
@@ -314,6 +319,7 @@ void main()
         DeleteFramebuffer();
         DeleteMesh(sphere_);
         DeleteMesh(plane_);
+        DeleteMesh(cube_);
         if (program_ != 0)
         {
             glDeleteProgram(program_);
@@ -448,7 +454,8 @@ void main()
                 }
 
                 const auto model = Model(object);
-                const auto& mesh = object.Type() == ObjectType::Sphere ? sphere_ : plane_;
+                const auto& mesh = object.Type() == ObjectType::Sphere
+                    ? sphere_ : object.Type() == ObjectType::Plane ? plane_ : cube_;
                 const auto& material = object.Material();
                 glUniform4f(materialLocation_, material.Ambient(), material.Diffuse(), material.Specular(), material.Shininess());
                 glUniform4f(pbrLocation_, material.PbrEnabled() ? 1.0f : 0.0f,
@@ -459,7 +466,8 @@ void main()
                 const auto patternTransform = pattern.GetTransform().Matrix();
                 const auto inversePattern = glm::inverse(patternTransform);
                 const float gradientOffset = object.Type() == ObjectType::Sphere
-                    ? kSphereHalfExtent : kPlaneHalfExtent;
+                    ? kSphereHalfExtent : object.Type() == ObjectType::Plane
+                        ? kPlaneHalfExtent : kCubeHalfExtent;
                 const float gradientRepeats = std::abs(object.GetTransform().Scale().x);
                 glUniformMatrix4fv(inverseModelLocation_, 1, GL_FALSE, &inverseModel[0][0]);
                 glUniformMatrix4fv(inversePatternLocation_, 1, GL_FALSE, &inversePattern[0][0]);
@@ -644,7 +652,7 @@ void main()
                 const float first = (-b - root) / a;
                 distance = first >= 0.0f ? first : (-b + root) / a;
             }
-            else
+            else if (object.Type() == ObjectType::Plane)
             {
                 const auto normal = glm::transpose(glm::mat3(inverseModel))[1];
                 if (std::abs(direction.y) <= kParallelEpsilon * glm::length(normal))
@@ -658,6 +666,32 @@ void main()
                 {
                     continue;
                 }
+            }
+            else
+            {
+                const auto checkAxis = [](float origin, float direction)
+                {
+                    if (std::abs(direction) <= kParallelEpsilon)
+                    {
+                        return origin >= -kCubeHalfExtent && origin <= kCubeHalfExtent
+                            ? glm::vec2(-std::numeric_limits<float>::infinity(),
+                                std::numeric_limits<float>::infinity())
+                            : glm::vec2(1.0f, -1.0f);
+                    }
+                    const float first = (-kCubeHalfExtent - origin) / direction;
+                    const float second = (kCubeHalfExtent - origin) / direction;
+                    return glm::vec2(std::min(first, second), std::max(first, second));
+                };
+                const auto x = checkAxis(originLocal.x, direction.x);
+                const auto y = checkAxis(originLocal.y, direction.y);
+                const auto z = checkAxis(originLocal.z, direction.z);
+                const float minimum = std::max({x.x, y.x, z.x});
+                const float maximum = std::min({x.y, y.y, z.y});
+                if (minimum > maximum)
+                {
+                    continue;
+                }
+                distance = minimum >= 0.0f ? minimum : maximum;
             }
 
             if (distance >= 0.0f && distance <= bestDistance)
@@ -771,6 +805,26 @@ void main()
         };
         const std::vector<unsigned int> planeIndices = {0, 1, 2, 0, 2, 3};
 
+        const std::vector<Vertex> cubeVertices = {
+            {{-1, -1, -1}, {0, 0, -1}}, {{1, -1, -1}, {0, 0, -1}},
+            {{1, 1, -1}, {0, 0, -1}}, {{-1, 1, -1}, {0, 0, -1}},
+            {{-1, -1, 1}, {0, 0, 1}}, {{-1, 1, 1}, {0, 0, 1}},
+            {{1, 1, 1}, {0, 0, 1}}, {{1, -1, 1}, {0, 0, 1}},
+            {{-1, -1, -1}, {-1, 0, 0}}, {{-1, 1, -1}, {-1, 0, 0}},
+            {{-1, 1, 1}, {-1, 0, 0}}, {{-1, -1, 1}, {-1, 0, 0}},
+            {{1, -1, -1}, {1, 0, 0}}, {{1, -1, 1}, {1, 0, 0}},
+            {{1, 1, 1}, {1, 0, 0}}, {{1, 1, -1}, {1, 0, 0}},
+            {{-1, 1, -1}, {0, 1, 0}}, {{1, 1, -1}, {0, 1, 0}},
+            {{1, 1, 1}, {0, 1, 0}}, {{-1, 1, 1}, {0, 1, 0}},
+            {{-1, -1, -1}, {0, -1, 0}}, {{-1, -1, 1}, {0, -1, 0}},
+            {{1, -1, 1}, {0, -1, 0}}, {{1, -1, -1}, {0, -1, 0}}
+        };
+        const std::vector<unsigned int> cubeIndices = {
+            0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7,
+            8, 9, 10, 8, 10, 11, 12, 13, 14, 12, 14, 15,
+            16, 17, 18, 16, 18, 19, 20, 21, 22, 20, 22, 23
+        };
+
         const auto createMesh = [](const std::vector<Vertex>& vertices, const std::vector<unsigned int>& indices, Mesh& mesh)
         {
             glGenVertexArrays(1, &mesh.vao);
@@ -791,6 +845,7 @@ void main()
 
         createMesh(sphereVertices, sphereIndices, sphere_);
         createMesh(planeVertices, planeIndices, plane_);
+        createMesh(cubeVertices, cubeIndices, cube_);
         return true;
     }
 

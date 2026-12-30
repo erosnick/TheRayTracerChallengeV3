@@ -57,6 +57,7 @@ namespace scene_editor
         static constexpr int kSphereRings = 24;
         static constexpr float kSphereHalfExtent = 1.0f;
         static constexpr float kPlaneHalfExtent = 0.5f;
+        static constexpr float kCubeHalfExtent = 1.0f;
         static constexpr float kPi = 3.14159265358979323846f;
 
         bool CreateDevice(std::string& error);
@@ -132,6 +133,7 @@ namespace scene_editor
         UINT rayDescriptorStride_ = 0;
         Mesh sphere_;
         Mesh plane_;
+        Mesh cube_;
         // 拾取复用编辑器已有的 CPU 求交逻辑，避免为 DX12 维护第二套输入规则。
         Renderer picker_;
     };
