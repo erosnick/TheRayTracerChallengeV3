@@ -248,6 +248,9 @@ void main()
         color += vec3(uMaterial.z * pow(specular, max(uMaterial.w, 0.001)));
     }
 
+    // 反射纹理已包含场景光照，仅对局部光照乘灯光强度。
+    color *= uIntensity;
+
     if (uReflectionEnabled)
     {
         vec4 reflectionPosition = uReflectionViewProjection * vec4(vWorldPosition, 1.0);
@@ -270,7 +273,6 @@ void main()
             clamp(uReflective, 0.0, 1.0));
     }
 
-    color *= uIntensity;
     if (!uReflectionPass)
     {
         color = pow(clamp(color, 0.0, 1.0), vec3(1.0 / 2.2));

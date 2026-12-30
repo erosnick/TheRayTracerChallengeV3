@@ -366,12 +366,7 @@ void main()
             continue;
         }
 
-        color += path.throughput * shade(hit, path.direction);
         const ObjectData object = objects[hit.objectIndex];
-        if (path.depth >= kMaxDepth)
-        {
-            continue;
-        }
 
         float reflectionWeight = object.optical.x;
         float refractionWeight = object.optical.y;
@@ -388,6 +383,15 @@ void main()
             float reflectance = schlick(cosineI, etaI, etaT);
             reflectionWeight *= reflectance;
             refractionWeight *= 1.0 - reflectance;
+        }
+
+        // 和 CPU、DXR 一样预留反射与透射的权重。
+        const float surfaceWeight = object.pbr.x > 0.5
+            ? max(0.0, 1.0 - reflectionWeight - refractionWeight) : 1.0;
+        color += path.throughput * shade(hit, path.direction) * surfaceWeight;
+        if (path.depth >= kMaxDepth)
+        {
+            continue;
         }
 
         if (reflectionWeight > 0.0 && pathCount < kMaxPaths)

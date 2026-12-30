@@ -1492,3 +1492,33 @@ extId`。
 - `git diff --check` 通过。
 
 **遗留备忘**　后续加入 AO、Emission 参数项和 IBL/HDRI。实现前提醒用户确认 AO 的遮蔽来源、Emission 的颜色和强度、IBL/HDRI 资源格式及采样策略。
+
+### 58 · 2026-12-30 · PBR 材质预设
+
+> PBR已初步验证，进一步优化，预定义几个常见介质的PBR材质供选择，比如钢铁，铜，玻璃，木头，塑料，石头等等。
+
+**分析与确认**　用户确认在当前 PBR 分支加入六种预设。Inspector 应用时启用 PBR，关闭 Pattern 并保留其设置。一次撤销恢复原材质。玻璃沿用现有折射，YAML 沿用材质字段。
+
+**实施**　新增 PBR preset 下拉框和 pbr_presets.yaml 对照场景。预设直接写入线性 RGB、金属度、粗糙度与光学参数。实机对照发现 CPU 和 GLSL 将全量表面光照加到玻璃透射上。两条路径的 PBR 表面改用反射和透射后的剩余权重，Phong 行为不变。
+
+**验证**　SceneEditor 与 Chapter11 Release 构建通过。Chapter8 RunTest 通过 15 条断言。验证了六种预设参数、Pattern 设置、YAML 往返，以及 Inspector 选择铜后一次撤销和重做。RTX 2060 上分别捕获 OpenGL Raster、GLSL Compute、DX12 Raster 和 DXR，再与 Chapter11 CPU 输出对照。三条光追路径均显示棋盘格折射。验收图保存在 E:/Temp/User/RTC-pbr-presets/pbr-presets.png，菜单图为同目录的 editor-menu.png。
+
+**限制**　关闭的 Pattern 设置保留在编辑会话和历史中，沿用现有 YAML 行为，关闭时不写盘。DXR 仍使用现有线性输出，截图偏暗。两条光栅路径沿用现有玻璃预览。AO、Emission、IBL/HDRI 保留待办。
+
+### 59 · 2026-12-30 · 修复反射纹理重复增亮
+
+> 先修掉 Cubemap 的重复增亮
+
+**分析与实施**　OpenGL Raster 的反射纹理已包含场景光照。将灯光强度乘法移到平面和 Cubemap 反射混合前，仅作用于局部着色。折射和输出伽马保持原样。
+
+**验证**　Release x64 构建通过。RTX 2060 使用六材质场景的固定副本复验，球体与平面反射的背景采样均从 RGB (228, 255, 255) 恢复到 (167, 200, 247)。无反射区域、GLSL Compute、DX12 Raster 和 DXR 对照图不变。对比图位于 E:/Temp/User/RTC-cubemap-light/cubemap-before-after.png。
+
+**范围**　未添加光栅折射。保留正在运行的编辑器，验证版输出到 E:/Temp/User/RTC-cubemap-light/bin。
+
+### 60 · 2026-12-30 · 同步 PBR 预设选中状态
+
+> 目前选择预设之后只会应用预设，但是菜单项没有同步选中
+
+**分析与实施**　下拉框原先固定显示占位文字。现在按当前材质匹配预设，显示名称并高亮对应项。PBR 参数不匹配时显示 Custom。手动编辑、撤销和 YAML 加载后按同一规则更新，无需保存预设名称。
+
+**验证**　Release x64 构建通过。UI 探针验证选择铜、撤销、重做和重新展开后的高亮，并通过 YAML 加载核对六种预设。测试图位于 E:/Temp/User/RTC-preset-selection/preset-selected.png。

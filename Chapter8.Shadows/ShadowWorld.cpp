@@ -75,13 +75,16 @@ Color ShadowWorld::shadeHit(const HitComputations& computations, int remaining) 
     const Color refracted = refractedColor(computations, remaining);
     const Material& material = computations.object().material();
 
-    if (material.reflective() > 0.0 && material.transparency() > 0.0)
-    {
-        const double reflectance = computations.schlick();
-        return surface + reflected * reflectance + refracted * (1.0 - reflectance);
-    }
+    const bool useFresnel = material.reflective() > 0.0 && material.transparency() > 0.0;
+    const double reflectionFactor = useFresnel ? computations.schlick() : 1.0;
+    const double refractionFactor = useFresnel ? 1.0 - reflectionFactor : 1.0;
 
-    return surface + reflected + refracted;
+    // PBR 仅用剩余权重着色表面，避免把漫反射叠加到全透明玻璃上。
+    const double surfaceWeight = material.pbrEnabled()
+        ? std::max(0.0, 1.0 - material.reflective() * reflectionFactor
+            - material.transparency() * refractionFactor)
+        : 1.0;
+    return surface * surfaceWeight + reflected * reflectionFactor + refracted * refractionFactor;
 }
 
 Color ShadowWorld::colorAt(const Ray& ray, int remaining) const

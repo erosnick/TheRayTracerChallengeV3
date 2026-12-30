@@ -84,3 +84,25 @@ SCENARIO("A transparent blocker does not remove direct light")
     const auto transparentIntersections = transparent.intersect(ray);
     closeColor(transparent.shadeHit(makeComps(transparentIntersections, 0, ray)), expected);
 }
+
+SCENARIO("Fully transparent PBR glass does not add diffuse surface light")
+{
+    ShadowWorld world;
+    world.setLight(pointLight(point(0, 0, -10), Color(1, 1, 1)));
+
+    Material glass;
+    glass.setPbrEnabled(true);
+    glass.setTransparency(1.0);
+    glass.setReflective(1.0);
+    glass.setRefractiveIndex(1.52);
+    Sphere sphere;
+    sphere.setMaterial(glass);
+    world.addObject(std::move(sphere));
+
+    const Ray ray(point(0, 0, -5), vector(0, 0, 1));
+    const auto intersections = world.intersect(ray);
+    REQUIRE(intersections.size() == 2);
+    const auto hit = makeComps(intersections, 0, ray);
+    closeColor(world.shadeHit(hit, 0), Color(0, 0, 0));
+    CHECK(world.shadeHit(hit, 5).blue() > 0.8);
+}

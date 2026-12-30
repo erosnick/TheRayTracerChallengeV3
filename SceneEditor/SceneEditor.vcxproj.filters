@@ -70,6 +70,7 @@
     <ClCompile Include="..\ThirdParty/yaml-cpp/src/contrib/graphbuilderadapter.cpp"><Filter>ThirdParty\yaml-cpp\Source</Filter></ClCompile>
   </ItemGroup>
   <ItemGroup>
+    <ClInclude Include="Include/MaterialPresets.h"><Filter>Header</Filter></ClInclude>
     <ClInclude Include="Include/SceneTypes.h"><Filter>Header</Filter></ClInclude>
     <ClInclude Include="Include/SceneYaml.h"><Filter>Header</Filter></ClInclude>
     <ClInclude Include="Include/Renderer.h"><Filter>Header</Filter></ClInclude>
