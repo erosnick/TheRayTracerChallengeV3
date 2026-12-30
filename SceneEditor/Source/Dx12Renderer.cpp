@@ -924,6 +924,13 @@ void ClosestHit(inout RayPayload payload, HitAttributes attributes)
 
     void Dx12Renderer::Render(const Scene& scene, const Camera& camera)
     {
+        // 上帧已等待 GPU 完成，可释放已删除对象的缓存。
+        std::erase_if(objectMeshes_, [&scene](const auto& entry)
+        {
+            const auto* object = scene.Find(entry.first);
+            return !object || object->Type() != ObjectType::Mesh;
+        });
+
         // 一个后端同时支持图形 PSO 和 DXR 两条路径，输出接口保持一致。
         if (rayTracing_)
         {
@@ -1498,6 +1505,7 @@ void ClosestHit(inout RayPayload payload, HitAttributes attributes)
             static_cast<UINT>(object.MeshIndices().size() * sizeof(std::uint32_t)),
             DXGI_FORMAT_R32_UINT};
         mesh.indexCount = static_cast<UINT>(object.MeshIndices().size());
+        mesh.modelPath = object.ModelPath();
         return true;
     }
 
@@ -1933,6 +1941,12 @@ void ClosestHit(inout RayPayload payload, HitAttributes attributes)
         else
         {
             auto& cached = objectMeshes_[object.Id()];
+            // 场景切换会复用 ID，模型路径变化时重建 GPU 缓冲。
+            if (cached.modelPath != object.ModelPath())
+            {
+                cached = {};
+            }
+
             if (!cached.vertexBuffer)
             {
                 std::string meshError;

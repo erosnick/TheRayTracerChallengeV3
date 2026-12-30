@@ -32,6 +32,7 @@ namespace scene_editor
 
         struct Mesh
         {
+            std::string modelPath;
             GLuint vao = 0;
             GLuint vbo = 0;
             GLuint ebo = 0;

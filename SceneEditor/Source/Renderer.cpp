@@ -303,6 +303,20 @@ void main()
 
     void Renderer::Render(const Scene& scene, const Camera& camera)
     {
+        // 新建场景或删除对象后释放旧网格，避免复用场景内 ID。
+        for (auto it = objectMeshes_.begin(); it != objectMeshes_.end();)
+        {
+            const auto* object = scene.Find(it->first);
+            if (object && object->Type() == ObjectType::Mesh)
+            {
+                ++it;
+                continue;
+            }
+
+            DeleteMesh(it->second);
+            it = objectMeshes_.erase(it);
+        }
+
         if (framebuffer_ == 0 || width_ <= 0 || height_ <= 0)
         {
             return;
@@ -425,6 +439,12 @@ void main()
                 else
                 {
                     auto& cached = objectMeshes_[object.Id()];
+                    // 直接打开其他场景时，相同 ID 可能对应不同模型。
+                    if (cached.modelPath != object.ModelPath())
+                    {
+                        DeleteMesh(cached);
+                    }
+
                     if (cached.vao == 0 && !CreateObjectMesh(object, cached))
                     {
                         return;
@@ -852,6 +872,7 @@ void main()
             target.indexCount = static_cast<GLsizei>(indices.size());
         };
         createMesh(vertices, object.MeshIndices(), mesh);
+        mesh.modelPath = object.ModelPath();
         return true;
     }
 

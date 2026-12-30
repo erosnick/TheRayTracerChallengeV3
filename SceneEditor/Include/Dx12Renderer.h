@@ -46,6 +46,7 @@ namespace scene_editor
 
         struct Mesh
         {
+            std::string modelPath;
             // 球体和平面各保留一份静态网格，实例变换由每次绘制的根常量提供。
             Microsoft::WRL::ComPtr<ID3D12Resource> vertexBuffer;
             Microsoft::WRL::ComPtr<ID3D12Resource> indexBuffer;
