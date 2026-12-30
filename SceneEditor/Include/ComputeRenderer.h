@@ -28,7 +28,8 @@ namespace scene_editor
             glm::mat4 inversePattern;
             glm::mat4 gradientTransform;
             glm::vec4 color;
-            glm::vec4 material;
+            glm::vec4 material; // ambient, diffuse, specular, shininess
+            glm::vec4 pbr; // enabled, metallic, roughness, reserved
             glm::vec4 patternA;
             glm::vec4 patternB;
             glm::vec4 gradient;

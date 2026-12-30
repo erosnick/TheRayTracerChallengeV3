@@ -117,6 +117,7 @@
     <ClCompile Include="..\ThirdParty/yaml-cpp/src/contrib/graphbuilderadapter.cpp" />
   </ItemGroup>
   <ItemGroup>
+    <ClInclude Include="Include/MaterialPresets.h" />
     <ClInclude Include="Include/SceneTypes.h" />
     <ClInclude Include="Include/SceneYaml.h" />
     <ClInclude Include="Include/Renderer.h" />

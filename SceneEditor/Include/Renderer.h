@@ -66,6 +66,7 @@ namespace scene_editor
         GLint intensityLocation_ = -1;
         GLint eyeLocation_ = -1;
         GLint materialLocation_ = -1;
+        GLint pbrLocation_ = -1;
         GLint gridLocation_ = -1;
         GLint reflectionViewProjectionLocation_ = -1;
         GLint reflectionEnabledLocation_ = -1;

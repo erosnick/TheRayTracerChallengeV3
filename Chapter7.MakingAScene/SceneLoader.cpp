@@ -2,6 +2,7 @@
 
 #include "../Chapter4.Transformations/Transformations.h"
 
+#include <algorithm>
 #include <fstream>
 #include <sstream>
 #include <stdexcept>
@@ -17,6 +18,9 @@ struct ObjectData
     Color color = Color(1, 1, 1);
     double diffuse = 0.9;
     double specular = 0.9;
+    bool pbrEnabled = false;
+    double metallic = 0.0;
+    double roughness = 0.5;
     Matrix<4> transform = Matrix<4>::identity();
 };
 
@@ -130,6 +134,18 @@ void applyObject(ObjectData& object, const std::string& key, const std::string& 
     else if (key == "specular")
     {
         object.specular = scalar("x:" + value);
+    }
+    else if (key == "pbrEnabled")
+    {
+        object.pbrEnabled = value == "true";
+    }
+    else if (key == "metallic")
+    {
+        object.metallic = scalar("x:" + value);
+    }
+    else if (key == "roughness")
+    {
+        object.roughness = scalar("x:" + value);
     }
     else if (key == "translate" || key == "scale"
         || key == "rotate_x" || key == "rotate_y" || key == "rotate_z")
@@ -272,6 +288,9 @@ LoadedScene loadScene(const std::filesystem::path& path)
         material.setColor(data.color);
         material.setDiffuse(data.diffuse);
         material.setSpecular(data.specular);
+        material.setPbrEnabled(data.pbrEnabled);
+        material.setMetallic(std::clamp(data.metallic, 0.0, 1.0));
+        material.setRoughness(std::clamp(data.roughness, 0.04, 1.0));
         sphere.setMaterial(material);
         sphere.setTransform(data.transform);
         scene.world.addObject(std::move(sphere));

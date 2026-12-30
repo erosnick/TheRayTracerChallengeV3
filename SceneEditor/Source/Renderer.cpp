@@ -61,6 +61,7 @@ uniform vec3 uLight;
 uniform vec3 uIntensity;
 uniform vec3 uEye;
 uniform vec4 uMaterial;
+uniform vec4 uPbr;
 uniform mat4 uReflectionViewProjection;
 uniform sampler2D uReflectionTexture;
 uniform bool uReflectionEnabled;
@@ -182,6 +183,43 @@ vec3 gridColor()
     return mix(uColor, grid, line * fade * 0.58);
 }
 
+vec3 fresnelSchlick(float viewDotHalf, vec3 f0)
+{
+    return f0 + (vec3(1.0) - f0) * pow(1.0 - viewDotHalf, 5.0);
+}
+
+vec3 pbrColor(vec3 baseColor, vec3 normal, vec3 eye, vec3 light)
+{
+    const float pi = 3.14159265358979323846;
+    const float metallic = clamp(uPbr.y, 0.0, 1.0);
+    const float roughness = clamp(uPbr.z, 0.04, 1.0);
+    const float normalDotView = max(dot(normal, eye), 0.0);
+    const float normalDotLight = max(dot(normal, light), 0.0);
+    if (normalDotLight <= 0.0)
+    {
+        return baseColor * uMaterial.x;
+    }
+
+    const vec3 halfVector = normalize(eye + light);
+    const float normalDotHalf = max(dot(normal, halfVector), 0.0);
+    const float viewDotHalf = max(dot(eye, halfVector), 0.0);
+    const vec3 f0 = mix(vec3(0.04), baseColor, metallic);
+    const vec3 fresnel = fresnelSchlick(viewDotHalf, f0);
+    const vec3 diffuseWeight = (vec3(1.0) - fresnel) * (1.0 - metallic);
+    const vec3 diffuse = diffuseWeight * baseColor / pi;
+    const float alpha = roughness * roughness;
+    const float alphaSquared = alpha * alpha;
+    const float denominator = normalDotHalf * normalDotHalf
+        * (alphaSquared - 1.0) + 1.0;
+    const float distribution = alphaSquared / (pi * denominator * denominator);
+    const float k = (roughness + 1.0) * (roughness + 1.0) / 8.0;
+    const float viewGeometry = normalDotView / (normalDotView * (1.0 - k) + k);
+    const float lightGeometry = normalDotLight / (normalDotLight * (1.0 - k) + k);
+    const vec3 specular = fresnel * distribution * viewGeometry * lightGeometry
+        / max(4.0 * normalDotView * normalDotLight, 0.000001);
+    return (diffuse + specular) * normalDotLight + baseColor * uMaterial.x;
+}
+
 void main()
 {
     if (uClipEnabled && dot(uClipPlane, vec4(vWorldPosition, 1.0)) < -0.001)
@@ -202,11 +240,16 @@ void main()
     float diffuse = max(dot(normal, light), 0.0);
     float specular = max(dot(reflect(-light, normal), eye), 0.0);
     vec3 baseColor = uPatternType == 0 ? uColor : patternColor();
-    vec3 color = baseColor * (uMaterial.x + uMaterial.y * diffuse);
-    if (diffuse > 0.0)
+    vec3 color = uPbr.x > 0.5
+        ? pbrColor(baseColor, normal, eye, light)
+        : baseColor * (uMaterial.x + uMaterial.y * diffuse);
+    if (uPbr.x <= 0.5 && diffuse > 0.0)
     {
         color += vec3(uMaterial.z * pow(specular, max(uMaterial.w, 0.001)));
     }
+
+    // 反射纹理已包含场景光照，仅对局部光照乘灯光强度。
+    color *= uIntensity;
 
     if (uReflectionEnabled)
     {
@@ -230,7 +273,6 @@ void main()
             clamp(uReflective, 0.0, 1.0));
     }
 
-    color *= uIntensity;
     if (!uReflectionPass)
     {
         color = pow(clamp(color, 0.0, 1.0), vec3(1.0 / 2.2));
@@ -409,6 +451,8 @@ void main()
                 const auto& mesh = object.Type() == ObjectType::Sphere ? sphere_ : plane_;
                 const auto& material = object.Material();
                 glUniform4f(materialLocation_, material.Ambient(), material.Diffuse(), material.Specular(), material.Shininess());
+                glUniform4f(pbrLocation_, material.PbrEnabled() ? 1.0f : 0.0f,
+                    material.Metallic(), material.Roughness(), 0.0f);
                 glUniformMatrix4fv(modelLocation_, 1, GL_FALSE, &model[0][0]);
                 const auto inverseModel = glm::inverse(model);
                 const auto& pattern = material.Pattern();
@@ -678,6 +722,7 @@ void main()
         intensityLocation_ = glGetUniformLocation(program_, "uIntensity");
         eyeLocation_ = glGetUniformLocation(program_, "uEye");
         materialLocation_ = glGetUniformLocation(program_, "uMaterial");
+        pbrLocation_ = glGetUniformLocation(program_, "uPbr");
         gridLocation_ = glGetUniformLocation(program_, "uGrid");
         reflectionViewProjectionLocation_ = glGetUniformLocation(program_, "uReflectionViewProjection");
         reflectionEnabledLocation_ = glGetUniformLocation(program_, "uReflectionEnabled");

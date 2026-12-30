@@ -22,6 +22,7 @@
 #include <imgui_impl_opengl3.h>
 #include <imgui_internal.h>
 
+#include "MaterialPresets.h"
 #include "SceneYaml.h"
 
 namespace scene_editor
@@ -839,12 +840,52 @@ namespace scene_editor
 
         ImGui::SeparatorText("Material");
         auto& material = object->Material();
+        // 从当前参数识别预设，撤销和加载场景时无需单独恢复选项。
+        const auto* active = std::ranges::find_if(kMaterialPresets, [&](const auto& preset)
+        {
+            return preset.Matches(material);
+        });
+        const char* preview = active != std::end(kMaterialPresets)
+            ? active->Name() : material.PbrEnabled() ? "Custom" : "Select preset";
+        if (ImGui::BeginCombo("PBR preset", preview))
+        {
+            for (const auto& preset : kMaterialPresets)
+            {
+                const bool selected = &preset == active;
+                const bool clicked = ImGui::Selectable(preset.Name(), selected);
+                if (selected)
+                {
+                    ImGui::SetItemDefaultFocus();
+                }
+                if (!clicked || selected)
+                {
+                    continue;
+                }
+
+                // 每次应用整个预设只记录一次撤销。
+                FinishEdit();
+                BeginEdit();
+                preset.Apply(material);
+                FinishEdit();
+            }
+            ImGui::EndCombo();
+        }
+
         ImGui::ColorEdit3("Color", &material.Color().x);
         ImGui::PushItemWidth(ImGui::GetContentRegionAvail().x * 0.53f);
         ImGui::DragFloat("Ambient", &material.Ambient(), kFineStep, 0, 1, "%.2f", kClamp);
         ImGui::DragFloat("Diffuse", &material.Diffuse(), kFineStep, 0, 1, "%.2f", kClamp);
         ImGui::DragFloat("Specular", &material.Specular(), kFineStep, 0, 1, "%.2f", kClamp);
         ImGui::DragFloat("Shininess", &material.Shininess(), 1, 0, 1000, "%.1f", kClamp);
+        ImGui::Checkbox("PBR", &material.PbrEnabled());
+        TrackItem(before);
+        if (material.PbrEnabled())
+        {
+            ImGui::DragFloat("Metallic", &material.Metallic(), kFineStep, 0, 1, "%.2f", kClamp);
+            TrackItem(before);
+            ImGui::DragFloat("Roughness", &material.Roughness(), kFineStep, 0.04f, 1, "%.2f", kClamp);
+            TrackItem(before);
+        }
 
         if (ImGui::CollapsingHeader("Pattern"))
         {

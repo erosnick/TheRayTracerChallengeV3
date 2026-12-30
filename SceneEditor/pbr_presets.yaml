@@ -1,0 +1,78 @@
+version: 1
+camera:
+  horizontal_size: 768
+  vertical_size: 768
+  field_of_view: 1.0471975512
+  from: [0, 0, 9]
+  to: [0, 0, 0]
+  up: [0, 1, 0]
+light:
+  position: [-2, 4, 6]
+  intensity: [2, 2, 2]
+objects:
+  - type: sphere
+    name: Steel
+    color: [0.56, 0.57, 0.58]
+    pbrEnabled: true
+    metallic: 1
+    roughness: 0.3
+    transform:
+      - translate: [-2.55, 1.28, 0]
+  - type: sphere
+    name: Copper
+    color: [0.95, 0.64, 0.54]
+    pbrEnabled: true
+    metallic: 1
+    roughness: 0.25
+    transform:
+      - translate: [0, 1.28, 0]
+  - type: sphere
+    name: Glass
+    color: [1.0, 1.0, 1.0]
+    pbrEnabled: true
+    metallic: 0
+    roughness: 0.04
+    reflective: 1
+    transparency: 1
+    refractiveIndex: 1.52
+    transform:
+      - translate: [2.55, 1.28, 0]
+  - type: sphere
+    name: Wood
+    color: [0.28, 0.12, 0.05]
+    pbrEnabled: true
+    metallic: 0
+    roughness: 0.65
+    transform:
+      - translate: [-2.55, -1.28, 0]
+  - type: sphere
+    name: Plastic
+    color: [0.04, 0.18, 0.55]
+    pbrEnabled: true
+    metallic: 0
+    roughness: 0.35
+    transform:
+      - translate: [0, -1.28, 0]
+  - type: sphere
+    name: Stone
+    color: [0.29, 0.26, 0.22]
+    pbrEnabled: true
+    metallic: 0
+    roughness: 0.85
+    transform:
+      - translate: [2.55, -1.28, 0]
+  - type: plane
+    name: Checker backdrop
+    size: [10, 7]
+    ambient: 0.45
+    diffuse: 0.55
+    specular: 0
+    pattern:
+      type: checkers
+      a: [0.15, 0.19, 0.24]
+      b: [0.40, 0.45, 0.50]
+      transform:
+        - scale: [0.10, 1, 0.12]
+    transform:
+      - translate: [0, 0, -2.6]
+      - rotate_x: 1.57079632679

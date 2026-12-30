@@ -23,6 +23,9 @@ Material::Material(const Material& other)
       reflective_(other.reflective_),
       transparency_(other.transparency_),
       refractiveIndex_(other.refractiveIndex_),
+      pbrEnabled_(other.pbrEnabled_),
+      metallic_(other.metallic_),
+      roughness_(other.roughness_),
       pattern_(other.pattern_),
       patternObject_(other.patternObject_ ? other.patternObject_->clone() : nullptr)
 {
@@ -44,6 +47,9 @@ Material& Material::operator=(const Material& other)
     reflective_ = copy.reflective_;
     transparency_ = copy.transparency_;
     refractiveIndex_ = copy.refractiveIndex_;
+    pbrEnabled_ = copy.pbrEnabled_;
+    metallic_ = copy.metallic_;
+    roughness_ = copy.roughness_;
     pattern_ = std::move(copy.pattern_);
     patternObject_ = std::move(copy.patternObject_);
     return *this;

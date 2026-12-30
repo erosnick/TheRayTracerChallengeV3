@@ -1450,3 +1450,75 @@ extId`。
 - 对比截图暂存于 `E:/Temp/User/SceneRaster-c0be5ad98d2a441abe61f582903a9afa/Perlin_0.2.png` 和 `Perlin_0.8.png`，等待确认后再提交。
 
 **范围说明**　本次未提交或推送。DXR 仍使用全局 AABB 加线性对象遍历，Perlin 采样使用单个固定频率层。
+
+### 56 · 2026-12-30 · 首版 PBR 支持方案确认
+
+> 为两个 API 的渲染路径，包括 CPU Ray Tracer 添加 PBR 支持。用户要求将 AO、Emission、IBL/HDRI 纳入备忘，其他按建议实施。
+
+**前期分析**　当前 OpenGL Raster、OpenGL GLSL Compute Ray Trace、DX12 Raster、DXR 和 CPU Ray Tracer 均使用 Phong 参数。SceneEditor 与 CPU 材质字段需要同步，才能让同一 YAML 场景在各路径保持一致。用户确认首版采用 Cook-Torrance GGX、Schlick Fresnel、Smith 几何项，保留旧 Phong 行为并通过开关选择。
+
+**实施方案**
+
+- 增加 `pbrEnabled`、`metallic`、`roughness`，默认关闭。`baseColor` 复用现有 Color。
+- 使用现有 Point Light 计算直接光，沿用现有阴影、反射和折射流程。
+- SceneEditor Inspector 增加 PBR 控件，YAML 保存和加载新字段。
+- CPU Chapter7~Chapter11 共用 Material/Lighting 实现，场景加载器同步读取字段。
+- OpenGL、DX12 Raster、DXR 传递相同材质字段和光照参数，使用同一 PBR 公式。
+- 首版暂不实现 AO、Emission、IBL、HDRI 和纹理贴图。它们作为后续扩展项保留。
+
+**后续备忘**　添加 AO、Emission 参数项，并加入 IBL/HDRI 支持。实现后需提醒用户确认环境光和发光项的语义、范围及资源格式。
+
+**验证计划**　构建 CPU 章节和 SceneEditor，运行材质单元测试，使用同一场景对比五条渲染路径的基础材质、金属、粗糙度边界和阴影结果。
+
+### 57 · 2026-12-30 · 首版 PBR 实施与验收
+
+**实际改动**
+
+- CPU `Material` 增加 PBR 开关、metallic、roughness，并修正复制构造和赋值运算符。
+- Chapter6 增加 Cook-Torrance GGX、Schlick Fresnel 和 Smith 几何项。Chapter7、Chapter9 加载器读取新字段，Chapter10/11 复用 Chapter9 加载器。
+- SceneEditor 材质、撤销快照、脏状态比较、Inspector 和 YAML 同步增加 PBR 字段。
+- OpenGL Raster、GLSL Compute、DX12 Raster、DXR 同步传递 PBR 字段。DX12 结构保持 16 字节对齐，Shader 字段顺序与 CPU 结构一致。
+- PBR 默认关闭，旧 Phong 场景保持原行为。首版只使用 Point Light 直接光，保留现有阴影、反射和折射。
+- `AGENTS.md` 增加五条渲染路径截图验收要求。
+
+**验证**
+
+- VS18 Release x64 全解决方案构建通过，0 警告、0 错误。
+- CPU PBR 场景与 Phong 对照输出不同。PBR 输出 `E:/Temp/User/pbr2.ppm`，对照输出 `E:/Temp/User/phong2.ppm`，SHA-256 不同。
+- CPU PBR 预览图 `E:/Temp/User/pbr-cpu.png`。
+- GLSL 顶点、片元和 Compute 源码通过 `glslangValidator` 语法检查。
+- DX12 Raster VS/PS 和 DXR Library 源码通过 Windows SDK `dxc.exe` 编译。
+- SceneEditor OpenGL、DX12 Raster、DXR 分别截图并确认渲染视口有效，截图保存于 `E:/Temp/User/pbr-opengl.png`、`pbr-dx12-raster.png`、`pbr-dxr.png`。三张全窗口截图哈希相同，默认场景 PBR 开关为关闭，所以保持原 Phong 输出。独立编译检查确认三种后端的 PBR Shader 可编译。
+- `git diff --check` 通过。
+
+**遗留备忘**　后续加入 AO、Emission 参数项和 IBL/HDRI。实现前提醒用户确认 AO 的遮蔽来源、Emission 的颜色和强度、IBL/HDRI 资源格式及采样策略。
+
+### 58 · 2026-12-30 · PBR 材质预设
+
+> PBR已初步验证，进一步优化，预定义几个常见介质的PBR材质供选择，比如钢铁，铜，玻璃，木头，塑料，石头等等。
+
+**分析与确认**　用户确认在当前 PBR 分支加入六种预设。Inspector 应用时启用 PBR，关闭 Pattern 并保留其设置。一次撤销恢复原材质。玻璃沿用现有折射，YAML 沿用材质字段。
+
+**实施**　新增 PBR preset 下拉框和 pbr_presets.yaml 对照场景。预设直接写入线性 RGB、金属度、粗糙度与光学参数。实机对照发现 CPU 和 GLSL 将全量表面光照加到玻璃透射上。两条路径的 PBR 表面改用反射和透射后的剩余权重，Phong 行为不变。
+
+**验证**　SceneEditor 与 Chapter11 Release 构建通过。Chapter8 RunTest 通过 15 条断言。验证了六种预设参数、Pattern 设置、YAML 往返，以及 Inspector 选择铜后一次撤销和重做。RTX 2060 上分别捕获 OpenGL Raster、GLSL Compute、DX12 Raster 和 DXR，再与 Chapter11 CPU 输出对照。三条光追路径均显示棋盘格折射。验收图保存在 E:/Temp/User/RTC-pbr-presets/pbr-presets.png，菜单图为同目录的 editor-menu.png。
+
+**限制**　关闭的 Pattern 设置保留在编辑会话和历史中，沿用现有 YAML 行为，关闭时不写盘。DXR 仍使用现有线性输出，截图偏暗。两条光栅路径沿用现有玻璃预览。AO、Emission、IBL/HDRI 保留待办。
+
+### 59 · 2026-12-30 · 修复反射纹理重复增亮
+
+> 先修掉 Cubemap 的重复增亮
+
+**分析与实施**　OpenGL Raster 的反射纹理已包含场景光照。将灯光强度乘法移到平面和 Cubemap 反射混合前，仅作用于局部着色。折射和输出伽马保持原样。
+
+**验证**　Release x64 构建通过。RTX 2060 使用六材质场景的固定副本复验，球体与平面反射的背景采样均从 RGB (228, 255, 255) 恢复到 (167, 200, 247)。无反射区域、GLSL Compute、DX12 Raster 和 DXR 对照图不变。对比图位于 E:/Temp/User/RTC-cubemap-light/cubemap-before-after.png。
+
+**范围**　未添加光栅折射。保留正在运行的编辑器，验证版输出到 E:/Temp/User/RTC-cubemap-light/bin。
+
+### 60 · 2026-12-30 · 同步 PBR 预设选中状态
+
+> 目前选择预设之后只会应用预设，但是菜单项没有同步选中
+
+**分析与实施**　下拉框原先固定显示占位文字。现在按当前材质匹配预设，显示名称并高亮对应项。PBR 参数不匹配时显示 Custom。手动编辑、撤销和 YAML 加载后按同一规则更新，无需保存预设名称。
+
+**验证**　Release x64 构建通过。UI 探针验证选择铜、撤销、重做和重新展开后的高亮，并通过 YAML 加载核对六种预设。测试图位于 E:/Temp/User/RTC-preset-selection/preset-selected.png。

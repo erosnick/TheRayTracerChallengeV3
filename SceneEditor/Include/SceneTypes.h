@@ -90,6 +90,9 @@ namespace scene_editor
         float& Reflective();
         float& Transparency();
         float& RefractiveIndex();
+        bool& PbrEnabled();
+        float& Metallic();
+        float& Roughness();
         float Ambient() const;
         float Diffuse() const;
         float Specular() const;
@@ -97,6 +100,9 @@ namespace scene_editor
         float Reflective() const;
         float Transparency() const;
         float RefractiveIndex() const;
+        bool PbrEnabled() const;
+        float Metallic() const;
+        float Roughness() const;
         SurfacePattern& Pattern();
         const SurfacePattern& Pattern() const;
 
@@ -109,6 +115,9 @@ namespace scene_editor
         float reflective_ = 0.0f;
         float transparency_ = 0.0f;
         float refractiveIndex_ = 1.0f;
+        bool pbrEnabled_ = false;
+        float metallic_ = 0.0f;
+        float roughness_ = 0.5f;
         SurfacePattern pattern_;
     };
 

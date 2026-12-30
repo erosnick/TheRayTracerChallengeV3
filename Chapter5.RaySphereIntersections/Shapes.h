@@ -32,6 +32,9 @@ public:
     double reflective() const { return reflective_; }
     double transparency() const { return transparency_; }
     double refractiveIndex() const { return refractiveIndex_; }
+    bool pbrEnabled() const { return pbrEnabled_; }
+    double metallic() const { return metallic_; }
+    double roughness() const { return roughness_; }
 
     void setColor(const Color& color) { color_ = color; }
     void setAmbient(double ambient) { ambient_ = ambient; }
@@ -41,6 +44,9 @@ public:
     void setReflective(double reflective) { reflective_ = reflective; }
     void setTransparency(double transparency) { transparency_ = transparency; }
     void setRefractiveIndex(double index) { refractiveIndex_ = index; }
+    void setPbrEnabled(bool enabled) { pbrEnabled_ = enabled; }
+    void setMetallic(double metallic) { metallic_ = metallic; }
+    void setRoughness(double roughness) { roughness_ = roughness; }
     void setPattern(std::function<Color(const Tuple&)> pattern);
     void setPattern(std::shared_ptr<const Pattern> pattern);
     Color colorAt(const Tuple& position) const;
@@ -52,7 +58,9 @@ public:
             && diffuse_ == other.diffuse_ && specular_ == other.specular_
             && shininess_ == other.shininess_ && reflective_ == other.reflective_
             && transparency_ == other.transparency_
-            && refractiveIndex_ == other.refractiveIndex_;
+            && refractiveIndex_ == other.refractiveIndex_
+            && pbrEnabled_ == other.pbrEnabled_ && metallic_ == other.metallic_
+            && roughness_ == other.roughness_;
     }
 
 private:
@@ -64,6 +72,9 @@ private:
     double reflective_ = 0.0;
     double transparency_ = 0.0;
     double refractiveIndex_ = detail::airIndex;
+    bool pbrEnabled_ = false;
+    double metallic_ = 0.0;
+    double roughness_ = 0.5;
     std::function<Color(const Tuple&)> pattern_;
     std::shared_ptr<const Pattern> patternObject_;
 };

@@ -95,6 +95,9 @@ namespace scene_editor
     float& SurfaceMaterial::Reflective() { return reflective_; }
     float& SurfaceMaterial::Transparency() { return transparency_; }
     float& SurfaceMaterial::RefractiveIndex() { return refractiveIndex_; }
+    bool& SurfaceMaterial::PbrEnabled() { return pbrEnabled_; }
+    float& SurfaceMaterial::Metallic() { return metallic_; }
+    float& SurfaceMaterial::Roughness() { return roughness_; }
     float SurfaceMaterial::Ambient() const { return ambient_; }
     float SurfaceMaterial::Diffuse() const { return diffuse_; }
     float SurfaceMaterial::Specular() const { return specular_; }
@@ -102,6 +105,9 @@ namespace scene_editor
     float SurfaceMaterial::Reflective() const { return reflective_; }
     float SurfaceMaterial::Transparency() const { return transparency_; }
     float SurfaceMaterial::RefractiveIndex() const { return refractiveIndex_; }
+    bool SurfaceMaterial::PbrEnabled() const { return pbrEnabled_; }
+    float SurfaceMaterial::Metallic() const { return metallic_; }
+    float SurfaceMaterial::Roughness() const { return roughness_; }
     SurfacePattern& SurfaceMaterial::Pattern() { return pattern_; }
     const SurfacePattern& SurfaceMaterial::Pattern() const { return pattern_; }
 
@@ -288,6 +294,9 @@ namespace scene_editor
                 || currentMaterial.Reflective() != savedMaterial.Reflective()
                 || currentMaterial.Transparency() != savedMaterial.Transparency()
                 || currentMaterial.RefractiveIndex() != savedMaterial.RefractiveIndex()
+                || currentMaterial.PbrEnabled() != savedMaterial.PbrEnabled()
+                || currentMaterial.Metallic() != savedMaterial.Metallic()
+                || currentMaterial.Roughness() != savedMaterial.Roughness()
                 || currentMaterial.Pattern().Enabled() != savedMaterial.Pattern().Enabled()
                 || currentMaterial.Pattern().Noise() != savedMaterial.Pattern().Noise()
                 || currentMaterial.Pattern().Type() != savedMaterial.Pattern().Type()
