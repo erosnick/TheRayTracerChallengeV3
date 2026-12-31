@@ -848,6 +848,31 @@ namespace scene_editor
         ImGui::End();
     }
 
+    void EditorApp::DrawEnvironment()
+    {
+        ImGui::SeparatorText("Environment IBL");
+        auto& environment = scene_.GetEnvironment();
+        const auto environmentBefore = scene_.Capture();
+        ImGui::Checkbox("Enabled##Environment", &environment.Enabled());
+        TrackItem(environmentBefore);
+        ImGui::Checkbox("Show HDRI background", &environment.Background());
+        TrackItem(environmentBefore);
+        ImGui::DragFloat("Environment intensity", &environment.Intensity(), 0.01f, 0.0f,
+            kIblMaxIntensity, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+        TrackItem(environmentBefore);
+        ImGui::DragFloat("Environment rotation", &environment.Rotation(), 0.01f,
+            -6.28318f, 6.28318f, "%.2f rad", ImGuiSliderFlags_AlwaysClamp);
+        TrackItem(environmentBefore);
+        ImGui::DragFloat("Environment exposure", &environment.Exposure(), 0.01f,
+            -kIblMaxExposure, kIblMaxExposure, "%.2f EV", ImGuiSliderFlags_AlwaysClamp);
+        TrackItem(environmentBefore);
+        if (ImGui::Button("Load HDRI EXR"))
+        {
+            EnvironmentFile();
+        }
+        ImGui::TextWrapped("%s", environment.Path().c_str());
+    }
+
     void EditorApp::DrawInspector()
     {
         ImGui::Begin(kInspector);
@@ -868,6 +893,7 @@ namespace scene_editor
             ImGui::Checkbox("Raster Shadows", &scene_.Light().RasterShadows());
             TrackItem(shadowBefore);
             ImGui::TextDisabled("1024 per face. Transparent objects do not cast.");
+            DrawEnvironment();
             ImGui::End();
             return;
         }
@@ -876,7 +902,8 @@ namespace scene_editor
         if (!object)
         {
             ImGui::TextDisabled("No selection");
-        ImGui::TextWrapped("Add a sphere, plane or cube, or select an object or light.");
+            ImGui::TextWrapped("Add a sphere, plane or cube, or select an object or light.");
+            DrawEnvironment();
             ImGui::End();
             return;
         }
@@ -1259,6 +1286,36 @@ namespace scene_editor
             status_ = exception.what();
             return false;
         }
+    }
+
+    bool EditorApp::EnvironmentFile()
+    {
+        wchar_t buffer[1024]{};
+        OPENFILENAMEW dialog{};
+        dialog.lStructSize = sizeof(dialog);
+        dialog.hwndOwner = glfwGetWin32Window(window_);
+        dialog.lpstrFile = buffer;
+        dialog.nMaxFile = static_cast<DWORD>(std::size(buffer));
+        dialog.lpstrFilter = L"OpenEXR (*.exr)\0*.exr\0All files\0*.*\0";
+        dialog.lpstrDefExt = L"exr";
+        dialog.Flags = OFN_EXPLORER | OFN_FILEMUSTEXIST | OFN_NOCHANGEDIR;
+        if (!GetOpenFileNameW(&dialog))
+        {
+            return false;
+        }
+        std::string error;
+        const auto path = std::filesystem::path(buffer);
+        const auto utf8Path = path.u8string();
+        const std::string fileName(utf8Path.begin(), utf8Path.end());
+        if (!IblData::Load(fileName, error))
+        {
+            status_ = error;
+            return false;
+        }
+        scene_.GetEnvironment().Path() = fileName;
+        scene_.GetEnvironment().Enabled() = true;
+        status_ = "Loaded HDRI " + path.filename().string();
+        return true;
     }
 
     bool EditorApp::ObjFile()

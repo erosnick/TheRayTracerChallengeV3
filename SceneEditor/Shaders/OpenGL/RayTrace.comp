@@ -46,6 +46,12 @@ uniform vec3 uLightPosition;
 uniform vec3 uLightIntensity;
 uniform vec3 uBackgroundColor;
 uniform int uObjectCount;
+uniform vec4 uIblData;
+uniform float uIblRotation;
+uniform samplerCube uIblSky;
+uniform samplerCube uIblDiffuse;
+uniform samplerCube uIblSpecular;
+uniform sampler2D uIblBrdf;
 
 const int kSphere = 0;
 const int kPlane = 1;
@@ -364,10 +370,35 @@ vec3 pbrColor(ObjectData object, vec3 baseColor, vec3 normal, vec3 eye,
         * normalDotLight * visibility;
 }
 
+vec3 rotateEnvironment(vec3 direction)
+{
+    float c = cos(uIblRotation);
+    float s = sin(uIblRotation);
+    return vec3(c * direction.x - s * direction.z, direction.y,
+        s * direction.x + c * direction.z);
+}
+
+vec3 environmentColor(ObjectData object, vec3 baseColor, vec3 normal, vec3 eye)
+{
+    const float metallic = object.pbr.x > 0.5 ? clamp(object.pbr.y, 0.0, 1.0) : 0.0;
+    const float roughness = object.pbr.x > 0.5 ? clamp(object.pbr.z, 0.04, 1.0)
+        : clamp(sqrt(2.0 / (object.material.w + 2.0)), 0.04, 1.0);
+    const vec3 f0 = mix(vec3(0.04), baseColor, metallic);
+    const vec3 reflection = rotateEnvironment(reflect(-eye, normal));
+    const vec2 brdf = texture(uIblBrdf, vec2(max(dot(normal, eye), 0.0), roughness)).rg;
+    const float intensity = uIblData.z * exp2(uIblData.w);
+    const vec3 diffuse = texture(uIblDiffuse, rotateEnvironment(normal)).rgb
+        * baseColor * (1.0 - metallic) * intensity;
+    const vec3 specular = textureLod(uIblSpecular, reflection, roughness * 8.0).rgb
+        * (f0 * brdf.x + brdf.y) * intensity;
+    return diffuse + specular;
+}
+
 vec3 shade(Hit hit, vec3 rayDirection)
 {
     ObjectData object = objects[hit.objectIndex];
     vec3 baseColor = object.type.y == 0 ? object.color.rgb : patternAt(object, hit.position);
+    vec3 eye = normalize(-rayDirection);
     vec3 effectiveColor = baseColor * uLightIntensity;
     vec3 color = effectiveColor * object.material.x;
     vec3 toLight = uLightPosition - hit.position;
@@ -379,7 +410,6 @@ vec3 shade(Hit hit, vec3 rayDirection)
         if (diffuseFactor > 0.0)
         {
             float visibility = lightVisibility(hit.position, hit.normal, lightDirection, lightDistance);
-            vec3 eye = -rayDirection;
             vec3 reflectedLight = reflect(-lightDirection, hit.normal);
             float specularFactor = pow(max(dot(reflectedLight, eye), 0.0),
                 max(object.material.w, 0.001));
@@ -394,6 +424,11 @@ vec3 shade(Hit hit, vec3 rayDirection)
                 color += uLightIntensity * object.material.z * specularFactor * visibility;
             }
         }
+    }
+
+    if (uIblData.x > 0.5)
+    {
+        color += environmentColor(object, baseColor, hit.normal, eye);
     }
 
     return color;
@@ -449,7 +484,11 @@ void main()
         Hit hit;
         if (!findHit(path.origin, path.direction, 1e30, hit))
         {
-            color += path.throughput * uBackgroundColor;
+            const vec3 background = uIblData.x > 0.5 && uIblData.y > 0.5
+                ? texture(uIblSky, rotateEnvironment(path.direction)).rgb
+                    * uIblData.z * exp2(uIblData.w)
+                : uBackgroundColor;
+            color += path.throughput * background;
             continue;
         }
 
@@ -505,6 +544,8 @@ void main()
             }
         }
     }
-    color = pow(clamp(color, 0.0, 1.0), vec3(1.0 / kGamma));
+    color = uIblData.x > 0.5
+        ? pow(color / (vec3(1.0) + color), vec3(1.0 / kGamma))
+        : pow(clamp(color, 0.0, 1.0), vec3(1.0 / kGamma));
     imageStore(uOutput, pixel, vec4(color, 1.0));
 }

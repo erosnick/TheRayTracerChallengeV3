@@ -44,6 +44,7 @@ namespace scene_editor
         void DrawViewport();
         void DrawRayTraceViewport();
         void DrawInspector();
+        void DrawEnvironment();
         void DrawGizmo(const ImVec2& origin, const ImVec2& size);
         void DrawLightMarker(const ImVec2& origin, const ImVec2& size);
         void HandleViewportInput(bool hovered, const ImVec2& origin, const ImVec2& size);
@@ -55,6 +56,7 @@ namespace scene_editor
         void AddObject(ObjectType type);
         bool ObjFile();
         bool GltfFile();
+        bool EnvironmentFile();
         glm::vec3 NextColor();
         void BeginRename();
         void CommitRename();

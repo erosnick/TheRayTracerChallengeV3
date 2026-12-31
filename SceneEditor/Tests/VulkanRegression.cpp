@@ -108,6 +108,76 @@ namespace scene_editor
             return scene;
         }
 
+        void CheckIblBackground(const std::filesystem::path& folder)
+        {
+            Scene scene;
+            Camera camera;
+            auto& environment = scene.GetEnvironment();
+            Require(environment.Enabled() && environment.Background(), "New scene HDRI disabled");
+            camera.Position() = {3.0f, 6.0f, 8.0f};
+            camera.Target() = {0.0f, 1.0f, 0.0f};
+            environment.Rotation() = glm::radians(90.0f);
+
+            const auto draw = [&](RenderBackend backend, bool rayTrace, const char* name)
+            {
+                auto renderer = rayTrace ? CreateRayBackend(backend) : CreateRasterBackend(backend);
+                std::string error;
+                Require(renderer->Init(error), error);
+                renderer->Resize(kWidth, kHeight);
+                auto pixels = Frame(*renderer, scene, camera);
+                SaveFrame(folder / name, pixels);
+                return pixels;
+            };
+
+            std::string error;
+            const auto yamlPath = folder / "ibl-empty.yaml";
+            Require(SceneYaml::Save(yamlPath, scene, camera, error), error);
+            Scene restored;
+            Camera restoredView;
+            Require(SceneYaml::Load(yamlPath, restored, restoredView, error), error);
+            Require(restored.GetEnvironment() == environment, "Default HDRI YAML round-trip failed");
+
+            const auto reference = draw(RenderBackend::OpenGL, true, "ibl-glsl.ppm");
+            environment.Enabled() = false;
+            const auto disabled = draw(RenderBackend::OpenGL, true, "ibl-disabled.ppm");
+            RequireChange(reference, disabled, "IBL switch");
+            environment.Enabled() = true;
+            // 网格只覆盖少量像素。分别检查画面两半，捕捉取景失真和蓝色底面。
+            const auto check = [&](const Pixels& pixels, const char* name)
+            {
+                constexpr int kChannelTolerance = 2;
+                constexpr double kMinMatch = 0.70;
+                for (const int start : {0, kHeight / 2})
+                {
+                    int matches = 0;
+                    for (int y = start; y < start + kHeight / 2; ++y)
+                    {
+                        for (int x = 0; x < kWidth; ++x)
+                        {
+                            const auto i = (y * kWidth + x) * 4;
+                            if (std::max({std::abs(int(pixels[i]) - int(reference[i])),
+                                    std::abs(int(pixels[i + 1]) - int(reference[i + 1])),
+                                    std::abs(int(pixels[i + 2]) - int(reference[i + 2]))})
+                                    <= kChannelTolerance)
+                            {
+                                ++matches;
+                            }
+                        }
+                    }
+                    const double ratio = double(matches) / (kWidth * (kHeight / 2));
+                    std::cout << name << (start == 0 ? " lower " : " upper ") << ratio << '\n';
+                    Require(ratio >= kMinMatch, std::string(name) + " HDRI framing or grid mismatch");
+                }
+            };
+
+            check(draw(RenderBackend::OpenGL, false, "ibl-opengl.ppm"), "OpenGL");
+            check(draw(RenderBackend::Dx12RayTracing, false, "ibl-dx12.ppm"), "DX12");
+            const auto dxr = draw(RenderBackend::Dx12RayTracing, true, "ibl-dxr.ppm");
+            const auto errorToGlsl = Difference(dxr, reference);
+            std::cout << "Empty scene DXR/GLSL RGB MAE " << errorToGlsl << '\n';
+            Require(errorToGlsl < kRayTolerance, "DXR empty HDRI mismatch");
+        }
+
         void CheckBlends(IViewportBackend& dxr, IViewportBackend& compute,
             const std::filesystem::path& folder)
         {
@@ -119,6 +189,7 @@ namespace scene_editor
             constexpr float weights[] = {0.0f, 0.5f, 1.0f};
             constexpr int centerOffset = (kHeight / 2 * kWidth + kWidth / 2) * 4;
             Scene scene;
+            scene.GetEnvironment().Enabled() = false;
             auto& plane = scene.Add(ObjectType::Plane);
             plane.PlaneSize() = {12.0f, 12.0f};
             auto& material = plane.Material();
@@ -350,7 +421,7 @@ namespace scene_editor
         }
     }
 
-    int RunVulkanTests(const char* outputPath)
+    int RunVulkanTests(const char* outputPath, bool iblOnly)
     {
         Require(glfwInit() == GLFW_TRUE, "GLFW initialization failed");
         glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
@@ -376,6 +447,13 @@ namespace scene_editor
         {
             const std::filesystem::path folder(outputPath);
             std::filesystem::create_directories(folder);
+            if (iblOnly)
+            {
+                CheckIblBackground(folder);
+                close();
+                return 0;
+            }
+
             auto hardware = CreateRayBackend(RenderBackend::VulkanRayTracing);
             auto compute = CreateRayBackend(RenderBackend::VulkanCompute);
             auto raster = CreateRasterBackend(RenderBackend::VulkanCompute);

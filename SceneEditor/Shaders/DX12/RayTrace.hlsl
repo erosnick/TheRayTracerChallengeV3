@@ -36,6 +36,11 @@ struct HitAttributes
 RaytracingAccelerationStructure Scene : register(t0);
 StructuredBuffer<RayObject> Objects : register(t1);
 StructuredBuffer<RayTriangle> Triangles : register(t2);
+TextureCube<float4> IblSky : register(t3);
+TextureCube<float4> IblDiffuse : register(t4);
+TextureCube<float4> IblSpecular : register(t5);
+Texture2D<float4> IblBrdf : register(t6);
+SamplerState IblSampler : register(s0);
 RWTexture2D<float4> Output : register(u0);
 
 cbuffer CameraData : register(b0)
@@ -48,6 +53,8 @@ cbuffer CameraData : register(b0)
     float4 lightPosition;
     float4 lightIntensity;
     float4 background;
+    float4 iblData;
+    float4 iblRotation;
 };
 
 // 类型编号与 SceneTypes.h 的 ObjectType 一致。
@@ -371,6 +378,31 @@ float3 FresnelSchlick(float viewDotHalf, float3 f0)
     return f0 + (1.0 - f0) * pow(1.0 - viewDotHalf, 5.0);
 }
 
+float3 RotateEnvironment(float3 direction)
+{
+    const float c = cos(iblRotation.x);
+    const float s = sin(iblRotation.x);
+    return float3(c * direction.x - s * direction.z, direction.y,
+        s * direction.x + c * direction.z);
+}
+
+float3 EnvironmentColor(RayObject object, float3 baseColor, float3 normal, float3 eye)
+{
+    const float metallic = object.pbr.x > 0.5 ? saturate(object.pbr.y) : 0.0;
+    const float roughness = object.pbr.x > 0.5 ? clamp(object.pbr.z, 0.04, 1.0)
+        : clamp(sqrt(2.0 / (object.material.w + 2.0)), 0.04, 1.0);
+    const float3 f0 = lerp(float3(0.04, 0.04, 0.04), baseColor, metallic);
+    const float3 reflection = RotateEnvironment(reflect(-eye, normal));
+    const float2 brdf = IblBrdf.SampleLevel(IblSampler,
+        float2(max(dot(normal, eye), 0.0), roughness), 0).rg;
+    const float scale = iblData.z * exp2(iblData.w);
+    const float3 diffuse = IblDiffuse.SampleLevel(IblSampler, RotateEnvironment(normal), 0).rgb
+        * baseColor * (1.0 - metallic) * scale;
+    const float3 specular = IblSpecular.SampleLevel(IblSampler, reflection, roughness * 8.0).rgb
+        * (f0 * brdf.x + brdf.y) * scale;
+    return diffuse + specular;
+}
+
 float3 PbrColor(RayObject object, float3 baseColor, float3 normal, float3 eye,
     float3 light, float visibility)
 {
@@ -414,7 +446,7 @@ float3 TraceSurface(float3 origin, float3 direction)
     float3 normal;
     if (!SceneHit(origin, direction, index, distance, normal))
     {
-        return background.rgb;
+        return (iblData.x > 0.5 && iblData.y > 0.5) ? IblSky.SampleLevel(IblSampler, RotateEnvironment(direction), 0).rgb * iblData.z * exp2(iblData.w) : background.rgb;
     }
     RayObject object = Objects[index];
     float3 hitPoint = origin + direction * distance;
@@ -448,6 +480,10 @@ float3 TraceSurface(float3 origin, float3 direction)
         }
     }
     color *= lightIntensity.rgb;
+    if (iblData.x > 0.5)
+    {
+        color += EnvironmentColor(object, baseColor, normal, eye);
+    }
     return color;
 }
 
@@ -497,7 +533,8 @@ float3 TraceColor(float3 origin, float3 direction, uint depth, float currentIor)
         float3 normal;
         if (!SceneHit(path.origin, path.direction, index, distance, normal))
         {
-            color += path.throughput * background.rgb;
+            const float3 missColor = (iblData.x > 0.5 && iblData.y > 0.5) ? IblSky.SampleLevel(IblSampler, RotateEnvironment(path.direction), 0).rgb * iblData.z * exp2(iblData.w) : background.rgb;
+            color += path.throughput * missColor;
             continue;
         }
         RayObject object = Objects[index];
@@ -573,14 +610,22 @@ void RayGen()
     TraceRay(Scene, RAY_FLAG_NONE, 0xff, 0, 1, 0, ray, payload);
     // 在线性空间完成路径累加，写入显示纹理时与 GLSL 使用相同伽马。
     const float gamma = 2.2;
-    Output[pixel] = float4(pow(saturate(payload.color.rgb), 1.0 / gamma), 1.0);
+    const float3 displayColor = iblData.x > 0.5
+        ? pow(payload.color.rgb / (1.0 + payload.color.rgb), 1.0 / gamma)
+        : pow(saturate(payload.color.rgb), 1.0 / gamma);
+    Output[pixel] = float4(displayColor, 1.0);
 }
 
 [shader("miss")]
 void Miss(inout RayPayload payload)
 {
-    // 主射线没有命中时使用编辑器统一的 CornflowerBlue 背景。
-    payload.color = float4(background.rgb, 1.0);
+    float3 value = background.rgb;
+    if (iblData.x > 0.5 && iblData.y > 0.5)
+    {
+        value = IblSky.SampleLevel(IblSampler,
+            RotateEnvironment(WorldRayDirection()), 0).rgb * iblData.z * exp2(iblData.w);
+    }
+    payload.color = float4(value, 1.0);
 }
 
 [shader("miss")]

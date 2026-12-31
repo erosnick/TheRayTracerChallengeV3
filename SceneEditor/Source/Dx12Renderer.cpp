@@ -46,6 +46,8 @@ namespace scene_editor
             glm::vec4 light;
             glm::vec4 intensity;
             glm::vec4 background;
+            glm::vec4 iblData;
+            glm::vec4 iblRotation;
         };
 
         struct RayTriangleGpu
@@ -55,7 +57,7 @@ namespace scene_editor
             glm::vec4 c;
         };
 
-        constexpr std::size_t kRasterBufferSize = 512;
+        constexpr std::size_t kRasterBufferSize = 768;
 
         struct RasterConstantsGpu
         {
@@ -75,6 +77,10 @@ namespace scene_editor
             glm::vec4 patternData;
             // x 启用，y 距离上限，z 面分辨率，w 近平面，与 HLSL 对齐。
             glm::vec4 shadow;
+            glm::vec4 iblData;
+            glm::vec4 iblRotation;
+            glm::vec4 skyPass;
+            glm::mat4 inverseViewProjection;
         };
         static_assert(sizeof(RasterConstantsGpu) <= kRasterBufferSize);
 
@@ -285,6 +291,12 @@ namespace scene_editor
         }
 #endif
 
+        std::string iblError;
+        if (!UploadIbl(scene.GetEnvironment(), iblError))
+        {
+            OutputDebugStringA(("DX12 IBL load failed: " + iblError + "\n").c_str());
+        }
+
         // 一个后端同时支持图形 PSO 和 DXR 两条路径，输出接口保持一致。
         if (rayTracing_)
         {
@@ -332,6 +344,10 @@ namespace scene_editor
         const auto view = camera.View();
         const auto projection = camera.Projection(static_cast<float>(width_)
             / static_cast<float>(height_));
+        if (iblData_ && scene.GetEnvironment().Enabled() && scene.GetEnvironment().Background())
+        {
+            DrawSky(camera, view, projection, scene.GetEnvironment());
+        }
         DrawGrid(camera, view, projection);
         commandList_->SetPipelineState(pipeline_.Get());
         for (const auto& object : scene.Objects())
@@ -475,19 +491,24 @@ namespace scene_editor
         // b0 对象常量，t0 阴影 Cubemap，s0 最近点采样用于手动 PCF 比较。
         D3D12_DESCRIPTOR_RANGE shadowRange{};
         shadowRange.RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV;
-        shadowRange.NumDescriptors = 1;
+        shadowRange.NumDescriptors = 1 + kIblTextures;
         D3D12_ROOT_PARAMETER parameters[2]{parameter, {}};
         parameters[1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
         parameters[1].DescriptorTable = {1, &shadowRange};
         parameters[1].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
-        D3D12_STATIC_SAMPLER_DESC sampler{};
-        sampler.Filter = D3D12_FILTER_MIN_MAG_MIP_POINT;
-        sampler.AddressU = sampler.AddressV = sampler.AddressW = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
-        sampler.MaxLOD = D3D12_FLOAT32_MAX;
-        sampler.ComparisonFunc = D3D12_COMPARISON_FUNC_ALWAYS;
-        sampler.ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
+        D3D12_STATIC_SAMPLER_DESC samplers[2]{};
+        samplers[0].Filter = D3D12_FILTER_MIN_MAG_MIP_POINT;
+        samplers[0].AddressU = samplers[0].AddressV = samplers[0].AddressW
+            = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
+        samplers[0].MaxLOD = D3D12_FLOAT32_MAX;
+        samplers[0].ComparisonFunc = D3D12_COMPARISON_FUNC_ALWAYS;
+        samplers[0].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
+        samplers[1] = samplers[0];
+        samplers[1].Filter = D3D12_FILTER_MIN_MAG_MIP_LINEAR;
+        samplers[1].ShaderRegister = 1;
         const D3D12_ROOT_SIGNATURE_DESC description{
-            static_cast<UINT>(std::size(parameters)), parameters, 1, &sampler,
+            static_cast<UINT>(std::size(parameters)), parameters,
+            static_cast<UINT>(std::size(samplers)), samplers,
             D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT
         };
         Microsoft::WRL::ComPtr<ID3DBlob> serialized;
@@ -565,8 +586,16 @@ namespace scene_editor
             error = "DX12 图形管线创建失败";
             return false;
         }
-        // 辅助网格先画且不写深度，地面和下方物体仍可正常覆盖它。
+        // 天空和网格共用无深度写入的 PSO，网格以透明度叠加。
         pipeline.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ZERO;
+        auto& overlayBlend = pipeline.BlendState.RenderTarget[0];
+        overlayBlend.BlendEnable = TRUE;
+        overlayBlend.SrcBlend = D3D12_BLEND_SRC_ALPHA;
+        overlayBlend.DestBlend = D3D12_BLEND_INV_SRC_ALPHA;
+        overlayBlend.BlendOp = D3D12_BLEND_OP_ADD;
+        overlayBlend.SrcBlendAlpha = D3D12_BLEND_ZERO;
+        overlayBlend.DestBlendAlpha = D3D12_BLEND_ONE;
+        overlayBlend.BlendOpAlpha = D3D12_BLEND_OP_ADD;
         if (FAILED(device_->CreateGraphicsPipelineState(&pipeline,
             IID_PPV_ARGS(&candidateGrid))))
         {
@@ -574,6 +603,7 @@ namespace scene_editor
             return false;
         }
         // 深度通道使用径向距离，无颜色附件，六个面共享同一 PSO。
+        pipeline.BlendState = blend;
         pipeline.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ALL;
         pipeline.NumRenderTargets = 0;
         pipeline.RTVFormats[0] = DXGI_FORMAT_UNKNOWN;
@@ -624,6 +654,169 @@ namespace scene_editor
         return &mesh;
     }
 
+    bool Dx12Renderer::UploadIbl(const Environment& environment, std::string& error)
+    {
+        if (!environment.Enabled())
+        {
+            return true;
+        }
+
+        const auto data = IblData::Load(environment.Path(), error);
+        if (!data)
+        {
+            return false;
+        }
+        if (data == iblData_)
+        {
+            return true;
+        }
+
+        Microsoft::WRL::ComPtr<ID3D12CommandAllocator> uploadAllocator;
+        Microsoft::WRL::ComPtr<ID3D12GraphicsCommandList> uploadList;
+        if (FAILED(device_->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT,
+                IID_PPV_ARGS(&uploadAllocator)))
+            || FAILED(device_->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT,
+                uploadAllocator.Get(), nullptr, IID_PPV_ARGS(&uploadList))))
+        {
+            error = "DX12 IBL 命令列表创建失败";
+            return false;
+        }
+
+        std::array<Microsoft::WRL::ComPtr<ID3D12Resource>, kIblTextures> uploads;
+        for (int index = 0; index < kIblTextures; ++index)
+        {
+            const auto& map = data->Map(index);
+            const int faces = index == 3 ? 1 : kIblFaces;
+            const UINT levels = static_cast<UINT>(map.Levels());
+            const UINT subresourceCount = levels * static_cast<UINT>(faces);
+            D3D12_RESOURCE_DESC texture{};
+            texture.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+            texture.Width = static_cast<UINT64>(map.Size());
+            texture.Height = static_cast<UINT>(map.Size());
+            texture.DepthOrArraySize = static_cast<UINT16>(faces);
+            texture.MipLevels = static_cast<UINT16>(levels);
+            texture.Format = DXGI_FORMAT_R32G32B32A32_FLOAT;
+            texture.SampleDesc.Count = 1;
+            texture.Layout = D3D12_TEXTURE_LAYOUT_UNKNOWN;
+
+            D3D12_HEAP_PROPERTIES defaultHeap{};
+            defaultHeap.Type = D3D12_HEAP_TYPE_DEFAULT;
+            if (FAILED(device_->CreateCommittedResource(&defaultHeap, D3D12_HEAP_FLAG_NONE,
+                    &texture, D3D12_RESOURCE_STATE_COPY_DEST, nullptr,
+                    IID_PPV_ARGS(&iblMaps_[index]))))
+            {
+                error = "DX12 IBL 纹理创建失败";
+                return false;
+            }
+
+            std::vector<D3D12_PLACED_SUBRESOURCE_FOOTPRINT> footprints(subresourceCount);
+            std::vector<UINT> rows(subresourceCount);
+            std::vector<UINT64> rowSizes(subresourceCount);
+            UINT64 uploadSize = 0;
+            device_->GetCopyableFootprints(&texture, 0, subresourceCount, 0,
+                footprints.data(), rows.data(), rowSizes.data(), &uploadSize);
+            D3D12_RESOURCE_DESC uploadDescription{};
+            uploadDescription.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+            uploadDescription.Width = uploadSize;
+            uploadDescription.Height = 1;
+            uploadDescription.DepthOrArraySize = 1;
+            uploadDescription.MipLevels = 1;
+            uploadDescription.SampleDesc.Count = 1;
+            uploadDescription.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+            D3D12_HEAP_PROPERTIES uploadHeap{};
+            uploadHeap.Type = D3D12_HEAP_TYPE_UPLOAD;
+            if (FAILED(device_->CreateCommittedResource(&uploadHeap, D3D12_HEAP_FLAG_NONE,
+                    &uploadDescription, D3D12_RESOURCE_STATE_GENERIC_READ, nullptr,
+                    IID_PPV_ARGS(&uploads[index]))))
+            {
+                error = "DX12 IBL 上传缓冲创建失败";
+                return false;
+            }
+
+            std::uint8_t* mapped = nullptr;
+            if (FAILED(uploads[index]->Map(0, nullptr, reinterpret_cast<void**>(&mapped))))
+            {
+                error = "DX12 IBL 上传缓冲映射失败";
+                return false;
+            }
+            for (int face = 0; face < faces; ++face)
+            {
+                for (UINT level = 0; level < levels; ++level)
+                {
+                    const UINT subresource = static_cast<UINT>(face) * levels + level;
+                    const int size = map.Size(static_cast<int>(level));
+                    const auto* source = map.Pixels(static_cast<int>(level)).data()
+                        + static_cast<std::size_t>(face) * size * size;
+                    for (UINT row = 0; row < rows[subresource]; ++row)
+                    {
+                        const auto destination = mapped + footprints[subresource].Offset
+                            + static_cast<std::size_t>(row) * footprints[subresource].Footprint.RowPitch;
+                        std::memcpy(destination, source + static_cast<std::size_t>(row) * size,
+                            static_cast<std::size_t>(rowSizes[subresource]));
+                    }
+
+                    D3D12_TEXTURE_COPY_LOCATION sourceLocation{};
+                    sourceLocation.pResource = uploads[index].Get();
+                    sourceLocation.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+                    sourceLocation.PlacedFootprint = footprints[subresource];
+                    D3D12_TEXTURE_COPY_LOCATION destinationLocation{};
+                    destinationLocation.pResource = iblMaps_[index].Get();
+                    destinationLocation.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+                    destinationLocation.SubresourceIndex = subresource;
+                    uploadList->CopyTextureRegion(&destinationLocation, 0, 0, 0,
+                        &sourceLocation, nullptr);
+                }
+            }
+            uploads[index]->Unmap(0, nullptr);
+
+            const auto barrier = Transition(iblMaps_[index].Get(), D3D12_RESOURCE_STATE_COPY_DEST,
+                D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+            uploadList->ResourceBarrier(1, &barrier);
+        }
+
+        if (FAILED(uploadList->Close()))
+        {
+            error = "DX12 IBL 命令列表关闭失败";
+            return false;
+        }
+        ID3D12CommandList* lists[] = {uploadList.Get()};
+        queue_->ExecuteCommandLists(1, lists);
+        WaitGpu();
+
+        const auto stride = device_->GetDescriptorHandleIncrementSize(
+            D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+        for (int index = 0; index < kIblTextures; ++index)
+        {
+            D3D12_SHADER_RESOURCE_VIEW_DESC view{};
+            view.Format = DXGI_FORMAT_R32G32B32A32_FLOAT;
+            view.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+            if (index == 3)
+            {
+                view.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+                view.Texture2D.MipLevels = static_cast<UINT>(data->Map(index).Levels());
+            }
+            else
+            {
+                view.ViewDimension = D3D12_SRV_DIMENSION_TEXTURECUBE;
+                view.TextureCube.MipLevels = static_cast<UINT>(data->Map(index).Levels());
+            }
+            const auto createView = [&](ID3D12DescriptorHeap* heap)
+            {
+                if (!heap)
+                {
+                    return;
+                }
+                auto handle = heap->GetCPUDescriptorHandleForHeapStart();
+                handle.ptr += stride * static_cast<SIZE_T>(index + 1);
+                device_->CreateShaderResourceView(iblMaps_[index].Get(), &view, handle);
+            };
+            createView(shadowSrvHeap_.Get());
+            createView(rayUavHeap_.Get());
+        }
+        iblData_ = data;
+        return true;
+    }
+
     bool Dx12Renderer::CreateShadowMap(std::string& error)
     {
         auto description = TextureDesc(DXGI_FORMAT_R32_TYPELESS, kShadowSize, kShadowSize,
@@ -637,7 +830,7 @@ namespace scene_editor
         const D3D12_DESCRIPTOR_HEAP_DESC dsvHeap{D3D12_DESCRIPTOR_HEAP_TYPE_DSV,
             kShadowFaces, D3D12_DESCRIPTOR_HEAP_FLAG_NONE, 0};
         const D3D12_DESCRIPTOR_HEAP_DESC srvHeap{D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV,
-            1, D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE, 0};
+            1 + kIblTextures, D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE, 0};
         if (FAILED(device_->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &description,
                 D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, &clear, IID_PPV_ARGS(&shadowMap_)))
             || FAILED(device_->CreateDescriptorHeap(&dsvHeap, IID_PPV_ARGS(&shadowDsvHeap_)))
@@ -730,8 +923,12 @@ namespace scene_editor
         D3D12_DESCRIPTOR_RANGE outputRange{};
         outputRange.RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_UAV;
         outputRange.NumDescriptors = 1;
-        D3D12_ROOT_PARAMETER parameters[5]{};
-        // 根参数顺序必须与 RenderRay 的绑定顺序一致：UAV、TLAS、对象、三角形、相机。
+        D3D12_DESCRIPTOR_RANGE environmentRange{};
+        environmentRange.RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV;
+        environmentRange.NumDescriptors = kIblTextures;
+        environmentRange.BaseShaderRegister = 3;
+        D3D12_ROOT_PARAMETER parameters[6]{};
+        // 根参数顺序与 RenderRay 一致，环境图从 t3 开始绑定。
         parameters[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
         parameters[0].DescriptorTable.NumDescriptorRanges = 1;
         parameters[0].DescriptorTable.pDescriptorRanges = &outputRange;
@@ -742,10 +939,19 @@ namespace scene_editor
         parameters[3].ParameterType = D3D12_ROOT_PARAMETER_TYPE_SRV;
         parameters[3].Descriptor.ShaderRegister = 2;
         parameters[4].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
-        parameters[4].Constants.Num32BitValues = 32;
+        parameters[4].Constants.Num32BitValues = 40;
         parameters[4].Constants.ShaderRegister = 0;
+        parameters[5].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+        parameters[5].DescriptorTable = {1, &environmentRange};
+        D3D12_STATIC_SAMPLER_DESC environmentSampler{};
+        environmentSampler.Filter = D3D12_FILTER_MIN_MAG_MIP_LINEAR;
+        environmentSampler.AddressU = environmentSampler.AddressV = environmentSampler.AddressW
+            = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
+        environmentSampler.MaxLOD = D3D12_FLOAT32_MAX;
+        environmentSampler.ComparisonFunc = D3D12_COMPARISON_FUNC_ALWAYS;
+        environmentSampler.ShaderRegister = 0;
         const D3D12_ROOT_SIGNATURE_DESC rootDescription{
-            static_cast<UINT>(std::size(parameters)), parameters, 0, nullptr,
+            static_cast<UINT>(std::size(parameters)), parameters, 1, &environmentSampler,
             D3D12_ROOT_SIGNATURE_FLAG_NONE
         };
         Microsoft::WRL::ComPtr<ID3DBlob> serialized;
@@ -940,7 +1146,7 @@ namespace scene_editor
         WaitGpu();
 
         const D3D12_DESCRIPTOR_HEAP_DESC heapDescription{
-            D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 1,
+            D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 1 + kIblTextures,
             D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE, 0
         };
         if (FAILED(device_->CreateDescriptorHeap(&heapDescription,
@@ -1340,7 +1546,7 @@ namespace scene_editor
         }
         if (objects.empty())
         {
-            // DXR 缓冲区不能绑定空 SRV，空场景使用一个不会命中的占位对象。
+            // SRV 需要有效地址。着色器仍收到实际对象数 0。
             objects.push_back({glm::mat4(1.0f), glm::mat4(1.0f), glm::mat4(1.0f),
                 glm::vec4(0.0f), glm::vec4(0.0f), glm::vec4(0.0f), glm::vec4(0.0f),
                 glm::vec4(0.0f),
@@ -1395,6 +1601,9 @@ namespace scene_editor
         rayList->SetComputeRootShaderResourceView(1, rayTlas_->GetGPUVirtualAddress());
         rayList->SetComputeRootShaderResourceView(2, rayObjectBuffer_->GetGPUVirtualAddress());
         rayList->SetComputeRootShaderResourceView(3, rayTriangleBuffer_->GetGPUVirtualAddress());
+        auto environmentHandle = rayUavHeap_->GetGPUDescriptorHandleForHeapStart();
+        environmentHandle.ptr += rayDescriptorStride_;
+        rayList->SetComputeRootDescriptorTable(5, environmentHandle);
 
         // 使用编辑器相机的正交基生成视锥射线，保持两个视口的视角一致。
         const auto forward = glm::normalize(camera.Target() - camera.Position());
@@ -1413,12 +1622,16 @@ namespace scene_editor
         const auto objectCount = std::count_if(scene.Objects().begin(), scene.Objects().end(),
             [](const SceneObject& object) { return object.Visible(); });
         constants.viewport = glm::vec4(halfWidth, halfHeight,
-            static_cast<float>(std::max<std::size_t>(1, objectCount)), 0.0f);
+            static_cast<float>(objectCount), 0.0f);
         constants.light = glm::vec4(scene.Light().Position(), 1.0f);
         constants.intensity = glm::vec4(scene.Light().Intensity(), 1.0f);
         constants.background = glm::vec4(kCornflowerBlue[0], kCornflowerBlue[1],
             kCornflowerBlue[2], 1.0f);
-        rayList->SetComputeRoot32BitConstants(4, 32, &constants, 0);
+        constants.iblData = glm::vec4(iblData_ && scene.GetEnvironment().Enabled() ? 1.0f : 0.0f,
+            scene.GetEnvironment().Background() ? 1.0f : 0.0f,
+            scene.GetEnvironment().Intensity(), scene.GetEnvironment().Exposure());
+        constants.iblRotation = glm::vec4(scene.GetEnvironment().Rotation(), 0.0f, 0.0f, 0.0f);
+        rayList->SetComputeRoot32BitConstants(4, 40, &constants, 0);
 
         // Shader Table 记录顺序：RayGen、Miss、ShadowMiss、HitGroup。
         D3D12_DISPATCH_RAYS_DESC dispatch{};
@@ -1480,7 +1693,6 @@ namespace scene_editor
         RasterConstantsGpu values{};
         values.model = glm::scale(glm::mat4(1.0f), glm::vec3(kGridExtent, 1.0f, kGridExtent));
         values.mvp = projection * view * values.model;
-        values.color = glm::vec4(kCornflowerBlue[0], kCornflowerBlue[1], kCornflowerBlue[2], 1.0f);
         values.eye = glm::vec4(camera.Position(), 1.0f);
 
         std::array<std::uint8_t, kRasterBufferSize> bytes{};
@@ -1499,6 +1711,32 @@ namespace scene_editor
         commandList_->IASetVertexBuffers(0, 1, &plane_.vertexView);
         commandList_->IASetIndexBuffer(&plane_.indexView);
         commandList_->DrawIndexedInstanced(plane_.indexCount, 1, 0, 0, 0);
+    }
+
+    void Dx12Renderer::DrawSky(const Camera& camera, const glm::mat4& view,
+                               const glm::mat4& projection, const Environment& environment)
+    {
+        RasterConstantsGpu values{};
+        values.eye = glm::vec4(camera.Position(), 0.0f);
+        values.iblData = glm::vec4(1.0f, 1.0f, environment.Intensity(), environment.Exposure());
+        values.iblRotation = glm::vec4(environment.Rotation(), 0.0f, 0.0f, 0.0f);
+        values.skyPass.x = 1.0f;
+        values.inverseViewProjection = glm::inverse(projection * view);
+
+        std::array<std::uint8_t, kRasterBufferSize> bytes{};
+        std::memcpy(bytes.data(), &values, sizeof(values));
+        Microsoft::WRL::ComPtr<ID3D12Resource> constantBuffer;
+        std::string error;
+        if (!CreateBuffer(bytes.data(), bytes.size(), constantBuffer, error))
+        {
+            return;
+        }
+
+        rasterConstantBuffers_.push_back(constantBuffer);
+        commandList_->SetPipelineState(gridPipeline_.Get());
+        commandList_->SetGraphicsRootConstantBufferView(0, constantBuffer->GetGPUVirtualAddress());
+        commandList_->IASetVertexBuffers(0, 1, &plane_.vertexView);
+        commandList_->DrawInstanced(3, 1, 0, 0);
     }
 
     void Dx12Renderer::DrawObject(const SceneObject& object, const Scene& scene,
@@ -1532,7 +1770,13 @@ namespace scene_editor
                     + (object.Type() == ObjectType::Plane ? 4.0f : 0.0f),
                 noise.enabled() ? 1.0f : 0.0f, noise.strength()),
             glm::vec4(!shadowPass_ && scene.Light().RasterShadows() ? 1.0f : 0.0f,
-                shadowFar_, static_cast<float>(kShadowSize), kShadowNear)
+                shadowFar_, static_cast<float>(kShadowSize), kShadowNear),
+            glm::vec4(iblData_ && scene.GetEnvironment().Enabled() ? 1.0f : 0.0f,
+                scene.GetEnvironment().Background() ? 1.0f : 0.0f,
+                scene.GetEnvironment().Intensity(), scene.GetEnvironment().Exposure()),
+            glm::vec4(scene.GetEnvironment().Rotation(), 0.0f, 0.0f, 0.0f),
+            glm::vec4(0.0f),
+            glm::inverse(projection * view)
         };
 
         std::array<std::uint8_t, kRasterBufferSize> bytes{};

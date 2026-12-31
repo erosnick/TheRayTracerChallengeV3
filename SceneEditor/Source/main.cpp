@@ -81,7 +81,8 @@ namespace
         renderer->Resize(width, height);
         renderer->Render(scene, camera);
         std::uint64_t pickedId = 0;
-        if (!rayTrace && !renderer->Pick(scene, camera, {width * 0.5f, height * 0.5f},
+        if (!rayTrace && !scene.Objects().empty()
+            && !renderer->Pick(scene, camera, {width * 0.5f, height * 0.5f},
                 {0.0f, 0.0f}, {static_cast<float>(width), static_cast<float>(height)}, pickedId))
         {
             std::cerr << "Scene pick smoke test failed\n";
@@ -136,14 +137,14 @@ int main(int argc, char** argv)
     if (argc > 1)
     {
         const std::string mode = argv[1];
-        if (mode == "--vulkan-regression")
+        if (mode == "--vulkan-regression" || mode == "--ibl-background-test")
         {
             if (argc < 3)
             {
-                std::cerr << "Usage: --vulkan-regression output-folder\n";
+                std::cerr << "Usage: " << mode << " output-folder\n";
                 return 1;
             }
-            return scene_editor::RunVulkanTests(argv[2]);
+            return scene_editor::RunVulkanTests(argv[2], mode == "--ibl-background-test");
         }
         scene_editor::RenderBackend backend;
         if (mode == "--opengl-raster-smoke")

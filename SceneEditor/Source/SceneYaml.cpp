@@ -459,6 +459,20 @@ namespace scene_editor
             root["light"]["position"] = Vector(scene.Light().Position());
             root["light"]["intensity"] = Vector(scene.Light().Intensity());
             root["light"]["raster_shadows"] = scene.Light().RasterShadows();
+            const auto& environment = scene.GetEnvironment();
+            root["environment"]["enabled"] = environment.Enabled();
+            root["environment"]["background"] = environment.Background();
+            root["environment"]["intensity"] = environment.Intensity();
+            root["environment"]["rotation"] = environment.Rotation();
+            root["environment"]["exposure"] = environment.Exposure();
+            const auto& environmentName = environment.Path();
+            const auto environmentFile = std::filesystem::path(std::u8string(
+                reinterpret_cast<const char8_t*>(environmentName.data()), environmentName.size()));
+            const auto environmentPath = environmentFile.is_absolute()
+                ? environmentFile.lexically_relative(std::filesystem::absolute(path).parent_path())
+                : environmentFile;
+            const auto utf8Path = (environmentPath.empty() ? environmentFile : environmentPath).generic_u8string();
+            root["environment"]["file"] = std::string(utf8Path.begin(), utf8Path.end());
 
             YAML::Node objects(YAML::NodeType::Sequence);
             for (const auto& object : scene.Objects())
@@ -513,6 +527,26 @@ namespace scene_editor
                 Read(light["position"], loaded.Light().Position());
                 Read(light["intensity"], loaded.Light().Intensity());
                 loaded.Light().RasterShadows() = light["raster_shadows"].as<bool>(true);
+            }
+            if (const auto environment = root["environment"])
+            {
+                auto& settings = loaded.GetEnvironment();
+                settings.Enabled() = environment["enabled"].as<bool>(settings.Enabled());
+                settings.Background() = environment["background"].as<bool>(settings.Background());
+                settings.Intensity() = environment["intensity"].as<float>(settings.Intensity());
+                settings.Rotation() = environment["rotation"].as<float>(settings.Rotation());
+                settings.Exposure() = environment["exposure"].as<float>(settings.Exposure());
+                const auto fileName = environment["file"].as<std::string>(settings.Path());
+                // 内置资源随程序分发，自定义 EXR 相对于场景解析。
+                if (fileName != kDefaultHdri)
+                {
+                    const std::filesystem::path file(std::u8string_view(
+                        reinterpret_cast<const char8_t*>(fileName.data()), fileName.size()));
+                    const auto resolved = file.is_absolute() ? file
+                        : std::filesystem::absolute(path.parent_path() / file).lexically_normal();
+                    const auto utf8Path = resolved.u8string();
+                    settings.Path().assign(utf8Path.begin(), utf8Path.end());
+                }
             }
 
             for (const auto& node : root["objects"])

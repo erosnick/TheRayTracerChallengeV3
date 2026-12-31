@@ -33,7 +33,45 @@ uniform bool uShadowEnabled;
 uniform float uShadowFar;
 uniform float uShadowTexel;
 uniform float uShadowNear;
+uniform vec4 uIblData;
+uniform float uIblRotation;
+uniform samplerCube uIblSky;
+uniform samplerCube uIblDiffuse;
+uniform samplerCube uIblSpecular;
+uniform sampler2D uIblBrdf;
+uniform bool uSkyPass;
+uniform mat4 uInverseViewProjection;
 out vec4 outColor;
+
+vec3 rotateEnv(vec3 direction)
+{
+    float c = cos(uIblRotation);
+    float s = sin(uIblRotation);
+    return vec3(c * direction.x - s * direction.z, direction.y,
+        s * direction.x + c * direction.z);
+}
+
+vec2 envUv(vec3 direction)
+{
+    return vec2(atan(direction.z, direction.x) / 6.28318530718 + 0.5,
+        acos(clamp(direction.y, -1.0, 1.0)) / 3.14159265359);
+}
+
+vec3 environmentColor(vec3 baseColor, vec3 normal, vec3 eye)
+{
+    const float metallic = uPbr.x > 0.5 ? clamp(uPbr.y, 0.0, 1.0) : 0.0;
+    const float roughness = uPbr.x > 0.5 ? clamp(uPbr.z, 0.04, 1.0)
+        : clamp(sqrt(2.0 / (uMaterial.w + 2.0)), 0.04, 1.0);
+    const vec3 reflection = rotateEnv(reflect(-eye, normal));
+    const float albedo = uIblData.z * exp2(uIblData.w);
+    const vec3 f0 = mix(vec3(0.04), baseColor, metallic);
+    const vec2 brdf = texture(uIblBrdf, vec2(max(dot(normal, eye), 0.0), roughness)).rg;
+    const vec3 diffuse = texture(uIblDiffuse, rotateEnv(normal)).rgb
+        * baseColor * (1.0 - metallic) * albedo;
+    const vec3 specular = textureLod(uIblSpecular, reflection, roughness * 8.0).rgb
+        * (f0 * brdf.x + brdf.y) * albedo;
+    return diffuse + specular;
+}
 
 float perlinFade(float t)
 {
@@ -132,7 +170,7 @@ vec3 patternColor()
     return mod(cell, 2.0) == 0.0 ? uPatternA : uPatternB;
 }
 
-vec3 gridColor()
+vec4 gridColor()
 {
     vec2 p = vWorldPosition.xz;
     vec2 pixel = max(fwidth(p), vec2(0.0001));
@@ -142,7 +180,7 @@ vec3 gridColor()
     grid = mix(grid, vec3(0.65, 0.26, 0.24), 1.0 - smoothstep(0.0, 1.4, abs(p.y) / pixel.y));
     grid = mix(grid, vec3(0.23, 0.43, 0.78), 1.0 - smoothstep(0.0, 1.4, abs(p.x) / pixel.x));
     float fade = 1.0 - smoothstep(4.0, 28.0, distance(uEye, vWorldPosition));
-    return mix(uColor, grid, line * fade * 0.58);
+    return vec4(grid, line * fade * 0.58);
 }
 
 vec3 fresnelSchlick(float viewDotHalf, vec3 f0)
@@ -295,6 +333,14 @@ vec3 pbrColor(vec3 baseColor, vec3 normal, vec3 eye, vec3 light, float visibilit
 
 void main()
 {
+    if (uSkyPass)
+    {
+        const vec3 environment = texture(uIblSky, rotateEnv(normalize(vWorldPosition))).rgb
+            * uIblData.z * exp2(uIblData.w);
+        outColor = vec4(pow(environment / (vec3(1.0) + environment), vec3(1.0 / 2.2)), 1.0);
+        return;
+    }
+
     if (uClipEnabled && dot(uClipPlane, vec4(vWorldPosition, 1.0)) < -0.001)
     {
         discard;
@@ -302,7 +348,7 @@ void main()
 
     if (uGrid)
     {
-        outColor = vec4(gridColor(), 1.0);
+        outColor = gridColor();
         return;
     }
 
@@ -317,6 +363,10 @@ void main()
     vec3 color = uPbr.x > 0.5
         ? pbrColor(baseColor, normal, eye, light, visibility)
         : baseColor * (uMaterial.x + uMaterial.y * diffuse * visibility);
+    if (uIblData.x > 0.5)
+    {
+        color += environmentColor(baseColor, normal, eye);
+    }
     if (uPbr.x <= 0.5 && diffuse > 0.0)
     {
         color += vec3(uMaterial.z * pow(specular, max(uMaterial.w, 0.001))) * visibility;
@@ -349,7 +399,8 @@ void main()
 
     if (!uReflectionPass)
     {
-        color = pow(clamp(color, 0.0, 1.0), vec3(1.0 / 2.2));
+        color = uIblData.x > 0.5 ? pow(color / (vec3(1.0) + color), vec3(1.0 / 2.2))
+            : pow(clamp(color, 0.0, 1.0), vec3(1.0 / 2.2));
     }
     if (uSelected)
     {

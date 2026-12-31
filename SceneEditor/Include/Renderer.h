@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <array>
 #include <filesystem>
 #include <optional>
 #include <string>
@@ -12,6 +13,7 @@
 #include <glm/vec3.hpp>
 
 #include "SceneTypes.h"
+#include "Environment.h"
 
 namespace scene_editor
 {
@@ -46,6 +48,9 @@ namespace scene_editor
         bool CreateShadowShader(std::string& error);
         bool CreateShadowMap(std::string& error);
         void RenderShadows(const Scene& scene);
+        bool UploadIbl(const Environment& environment);
+        void DrawSky(const glm::mat4& view, const glm::mat4& projection,
+                     const glm::vec3& eye);
         Mesh* MeshFor(const SceneObject& object);
         bool CreateMeshes();
         bool CreateObjectMesh(const SceneObject& object, Mesh& mesh);
@@ -60,6 +65,13 @@ namespace scene_editor
         GLuint shadowProgram_ = 0;
         GLuint shadowTexture_ = 0;
         GLuint shadowFramebuffer_ = 0;
+        std::array<GLuint, kIblTextures> iblTextures_{};
+        std::shared_ptr<const IblData> iblData_;
+        GLint iblDataLocation_ = -1;
+        GLint iblRotationLocation_ = -1;
+        std::array<GLint, kIblTextures> iblMapLocations_{};
+        GLint skyPassLocation_ = -1;
+        GLint inverseViewProjectionLocation_ = -1;
         float shadowFar_ = 1.0f;
         std::optional<Scene::Snapshot> shadowScene_;
         std::filesystem::file_time_type shadowStamp_{};

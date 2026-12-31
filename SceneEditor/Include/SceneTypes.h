@@ -3,6 +3,7 @@
 #include "../../Chapter10.Patterns/Perlin.h"
 
 #include "../../ModelImport/Model.h"
+#include "Environment.h"
 #include <array>
 #include <cstdint>
 #include <string>
@@ -234,6 +235,7 @@ namespace scene_editor
             glm::vec3 lightIntensity_{1.0f};
             bool lightSelected_ = false;
             bool rasterShadows_ = true;
+            Environment environment_;
         };
 
         SceneObject& Add(ObjectType type);
@@ -256,6 +258,8 @@ namespace scene_editor
         void ClearSelection();
         PointLight& Light();
         const PointLight& Light() const;
+        Environment& GetEnvironment() { return environment_; }
+        const Environment& GetEnvironment() const { return environment_; }
 
     private:
         bool SameObjects(const std::vector<SceneObject>& saved) const;
@@ -263,6 +267,7 @@ namespace scene_editor
 
         std::vector<SceneObject> objects_;
         PointLight light_;
+        Environment environment_;
         std::uint64_t selectedId_ = 0;
         std::uint64_t nextId_ = 1;
         bool lightSelected_ = false;

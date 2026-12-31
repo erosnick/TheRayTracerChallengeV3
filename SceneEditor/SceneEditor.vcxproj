@@ -47,7 +47,7 @@ if errorlevel 1 exit /b 1</Command>
       <MultiProcessorCompilation>true</MultiProcessorCompilation>
       <SDLCheck>true</SDLCheck>
       <AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions>
-      <AdditionalIncludeDirectories>$(ProjectDir);$(ProjectDir)..\ThirdParty\Generated\glad\include;$(ProjectDir)Include;$(ProjectDir)..\ThirdParty\glfw\include;$(ProjectDir)..\ThirdParty\glfw\src;$(ProjectDir)..\ThirdParty\glm;$(ProjectDir)..\ThirdParty\imgui;$(ProjectDir)..\ThirdParty\imgui\backends;$(ProjectDir)..\ThirdParty\ImGuizmo\src;$(ProjectDir)..\ThirdParty\yaml-cpp\include;$(ProjectDir)..\ThirdParty\yaml-cpp\src;$(ProjectDir)..\ThirdParty\fast_obj;$(VULKAN_SDK)\Include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>$(ProjectDir);$(ProjectDir)..\ThirdParty\Generated\glad\include;$(ProjectDir)Include;$(ProjectDir)..\ThirdParty\glfw\include;$(ProjectDir)..\ThirdParty\glfw\src;$(ProjectDir)..\ThirdParty\glm;$(ProjectDir)..\ThirdParty\imgui;$(ProjectDir)..\ThirdParty\imgui\backends;$(ProjectDir)..\ThirdParty\ImGuizmo\src;$(ProjectDir)..\ThirdParty\yaml-cpp\include;$(ProjectDir)..\ThirdParty\yaml-cpp\src;$(ProjectDir)..\ThirdParty\fast_obj;$(ProjectDir)..\ThirdParty\tinyexr;$(ProjectDir)..\ThirdParty\tinyexr\deps\miniz;$(VULKAN_SDK)\Include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <PreprocessorDefinitions>_CRT_SECURE_NO_WARNINGS;_GLFW_WIN32;YAML_CPP_STATIC_DEFINE;UNICODE;_UNICODE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <ConformanceMode>true</ConformanceMode>
       <LanguageStandard>stdcpp20</LanguageStandard>
@@ -68,6 +68,8 @@ if errorlevel 1 exit /b 1</Command>
     <ClCompile Include="Source/main.cpp" />
     <ClCompile Include="Source/EditorApp.cpp" />
     <ClCompile Include="Source/SceneTypes.cpp" />
+    <ClCompile Include="Source/Environment.cpp" />
+    <ClCompile Include="../ThirdParty/tinyexr/deps/miniz/miniz.c" />
     <ClCompile Include="Source/SceneYaml.cpp" />
     <ClCompile Include="Source/Renderer.cpp" />
     <ClCompile Include="Source/ComputeRenderer.cpp" />
@@ -145,6 +147,8 @@ if errorlevel 1 exit /b 1</Command>
     <ClInclude Include="Tests/VulkanRegression.h" />
     <ClInclude Include="Include/MaterialPresets.h" />
     <ClInclude Include="Include/SceneTypes.h" />
+    <ClInclude Include="Include/Environment.h" />
+    <ClInclude Include="../ThirdParty/tinyexr/tinyexr.h" />
     <ClInclude Include="Include/SceneYaml.h" />
     <ClInclude Include="Include/Renderer.h" />
     <ClInclude Include="Include/ComputeRenderer.h" />
@@ -188,6 +192,7 @@ if errorlevel 1 exit /b 1</Command>
     <None Include="Shaders\Vulkan\RayTrace.rchit"><CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory></None>
     <None Include="Shaders\Vulkan\RayTrace.rint"><CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory></None>
     <None Include="Shaders\Vulkan\RasterData.glsl"><CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory></None>
+    <None Include="Assets\Environments\studio_wizja_02_4k.exr"><CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory></None>
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <ImportGroup Label="ExtensionTargets" />

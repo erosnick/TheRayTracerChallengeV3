@@ -26,7 +26,8 @@ if ($LASTEXITCODE -ne 0) {
 }
 
 $includes = @('SceneEditor\Include', 'ThirdParty\Generated\glad\include',
-    'ThirdParty\glm', 'ThirdParty\glfw\include', 'ThirdParty\yaml-cpp\include')
+    'ThirdParty\glm', 'ThirdParty\glfw\include', 'ThirdParty\yaml-cpp\include',
+    'ThirdParty\tinyexr', 'ThirdParty\tinyexr\deps\miniz')
 $arguments = @('/nologo', '/std:c++20', '/utf-8', '/EHsc', '/D_CRT_SECURE_NO_WARNINGS',
     '/DUNICODE', '/D_UNICODE', '/DYAML_CPP_STATIC_DEFINE')
 if ($Configuration -eq 'Debug') {

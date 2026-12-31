@@ -42,6 +42,9 @@ namespace scene_editor
 
     void ComputeRenderer::Shutdown()
     {
+        glDeleteTextures(kIblTextures, iblTextures_.data());
+        iblTextures_.fill(0);
+        iblData_.reset();
         if (output_ != 0)
         {
             glDeleteTextures(1, &output_);
@@ -186,6 +189,7 @@ namespace scene_editor
         const glm::vec3 up = glm::normalize(glm::cross(right, forward));
 
         glUseProgram(program_);
+        UploadIbl(scene.GetEnvironment());
         glUniform2i(resolutionLocation_, width_, height_);
         glUniform3fv(cameraLocation_, 1, &camera.Position().x);
         glUniform3fv(forwardLocation_, 1, &forward.x);
@@ -205,6 +209,76 @@ namespace scene_editor
             1);
         glMemoryBarrier(GL_SHADER_IMAGE_ACCESS_BARRIER_BIT | GL_TEXTURE_FETCH_BARRIER_BIT);
         glUseProgram(0);
+    }
+
+    bool ComputeRenderer::UploadIbl(const Environment& environment)
+    {
+        if (!environment.Enabled())
+        {
+            glUniform4f(iblDataLocation_, 0, 0, 0, 0);
+            return false;
+        }
+
+        std::string error;
+        const auto data = IblData::Load(environment.Path(), error);
+        if (!data)
+        {
+            glUniform4f(iblDataLocation_, 0, 0, 0, 0);
+            OutputDebugStringA(("IBL load failed: " + error + "\n").c_str());
+            return false;
+        }
+
+        if (data != iblData_)
+        {
+            glDeleteTextures(kIblTextures, iblTextures_.data());
+            glGenTextures(kIblTextures, iblTextures_.data());
+            for (int index = 0; index < kIblTextures; ++index)
+            {
+                const GLenum target = index == 3 ? GL_TEXTURE_2D : GL_TEXTURE_CUBE_MAP;
+                glBindTexture(target, iblTextures_[index]);
+                const auto& map = data->Map(index);
+                for (int level = 0; level < map.Levels(); ++level)
+                {
+                    const int size = map.Size(level);
+                    const GLenum format = index == 3 ? GL_TEXTURE_2D : GL_TEXTURE_CUBE_MAP_POSITIVE_X;
+                    if (index == 3)
+                    {
+                        glTexImage2D(format, level, GL_RGBA32F, size, size, 0, GL_RGBA,
+                            GL_FLOAT, map.Pixels(level).data());
+                        continue;
+                    }
+                    const std::size_t facePixels = static_cast<std::size_t>(size) * size;
+                    for (int face = 0; face < kIblFaces; ++face)
+                    {
+                        const auto* pixels = map.Pixels(level).data() + facePixels * face;
+                        glTexImage2D(format + face, level, GL_RGBA32F, size, size, 0,
+                            GL_RGBA, GL_FLOAT, pixels);
+                    }
+                }
+                glTexParameteri(target, GL_TEXTURE_MIN_FILTER,
+                    index == 2 ? GL_LINEAR_MIPMAP_LINEAR : GL_LINEAR);
+                glTexParameteri(target, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+                glTexParameteri(target, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+                glTexParameteri(target, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+                if (index != 3)
+                {
+                    glTexParameteri(target, GL_TEXTURE_WRAP_R, GL_CLAMP_TO_EDGE);
+                }
+            }
+            iblData_ = data;
+        }
+
+        for (int index = 0; index < kIblTextures; ++index)
+        {
+            const GLenum target = index == 3 ? GL_TEXTURE_2D : GL_TEXTURE_CUBE_MAP;
+            glActiveTexture(GL_TEXTURE0 + kIblFirstUnit + index);
+            glBindTexture(target, iblTextures_[index]);
+        }
+        glActiveTexture(GL_TEXTURE0);
+        glUniform4f(iblDataLocation_, 1.0f, environment.Background() ? 1.0f : 0.0f,
+            environment.Intensity(), environment.Exposure());
+        glUniform1f(iblRotationLocation_, environment.Rotation());
+        return true;
     }
 
     GLuint ComputeRenderer::Texture() const
@@ -262,6 +336,17 @@ namespace scene_editor
         intensityLocation_ = glGetUniformLocation(program_, "uLightIntensity");
         backgroundLocation_ = glGetUniformLocation(program_, "uBackgroundColor");
         objectCountLocation_ = glGetUniformLocation(program_, "uObjectCount");
+        iblDataLocation_ = glGetUniformLocation(program_, "uIblData");
+        iblRotationLocation_ = glGetUniformLocation(program_, "uIblRotation");
+        iblSkyLocation_ = glGetUniformLocation(program_, "uIblSky");
+        iblDiffuseLocation_ = glGetUniformLocation(program_, "uIblDiffuse");
+        iblSpecularLocation_ = glGetUniformLocation(program_, "uIblSpecular");
+        iblBrdfLocation_ = glGetUniformLocation(program_, "uIblBrdf");
+        // 禁用环境后仍要分开各类采样器的纹理单元。
+        glProgramUniform1i(program_, iblSkyLocation_, kIblFirstUnit);
+        glProgramUniform1i(program_, iblDiffuseLocation_, kIblFirstUnit + 1);
+        glProgramUniform1i(program_, iblSpecularLocation_, kIblFirstUnit + 2);
+        glProgramUniform1i(program_, iblBrdfLocation_, kIblFirstUnit + 3);
         if (previous != 0)
         {
             glDeleteProgram(previous);

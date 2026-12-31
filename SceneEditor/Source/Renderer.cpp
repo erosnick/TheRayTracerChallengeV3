@@ -65,6 +65,9 @@ namespace scene_editor
         glDeleteTextures(1, &shadowTexture_);
         glDeleteProgram(shadowProgram_);
         shadowFramebuffer_ = shadowTexture_ = shadowProgram_ = 0;
+        glDeleteTextures(kIblTextures, iblTextures_.data());
+        iblTextures_.fill(0);
+        iblData_.reset();
         shadowScene_.reset();
         DeleteMesh(sphere_);
         DeleteMesh(plane_);
@@ -119,6 +122,7 @@ namespace scene_editor
             }
         }
 #endif
+        const bool hasIbl = UploadIbl(scene.GetEnvironment());
 
         // 新建场景或删除对象后释放旧网格，避免复用场景内 ID。
         for (auto it = objectMeshes_.begin(); it != objectMeshes_.end();)
@@ -206,6 +210,10 @@ namespace scene_editor
         glBindTexture(GL_TEXTURE_CUBE_MAP, shadowTexture_);
         glActiveTexture(GL_TEXTURE0);
         glUseProgram(program_);
+        if (!hasIbl)
+        {
+            glUniform4f(iblDataLocation_, 0.0f, 0.0f, 0.0f, 0.0f);
+        }
         glUniform1i(shadowEnabledLocation_, scene.Light().RasterShadows());
         glUniform1i(shadowMapLocation_, kShadowTextureUnit);
         glUniform1f(shadowFarLocation_, shadowFar_);
@@ -238,9 +246,13 @@ namespace scene_editor
                 glUniform3fv(colorLocation_, 1, &background.x);
                 glUniformMatrix4fv(modelLocation_, 1, GL_FALSE, &grid[0][0]);
                 glBindVertexArray(plane_.vao);
+                // 只叠加网格线，保留清屏色或 HDRI。
+                glEnable(GL_BLEND);
+                glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ZERO, GL_ONE);
                 glDepthMask(GL_FALSE);
                 glDrawElements(GL_TRIANGLES, plane_.indexCount, GL_UNSIGNED_INT, nullptr);
                 glDepthMask(GL_TRUE);
+                glDisable(GL_BLEND);
                 glUniform1i(gridLocation_, GL_FALSE);
             }
 
@@ -338,8 +350,12 @@ namespace scene_editor
             const auto reflectedTarget = reflectPoint(camera.Target());
             const auto reflectedUp = glm::normalize(camera.Up()
                 - 2.0f * glm::dot(camera.Up(), planeNormal) * planeNormal);
-            drawScene(glm::lookAt(reflectionEye, reflectedTarget, reflectedUp), projection,
-                      reflectionEye, true, true, reflectionPlane->Id());
+            const auto reflectionView = glm::lookAt(reflectionEye, reflectedTarget, reflectedUp);
+            if (hasIbl && scene.GetEnvironment().Background())
+            {
+                DrawSky(reflectionView, projection, reflectionEye);
+            }
+            drawScene(reflectionView, projection, reflectionEye, true, true, reflectionPlane->Id());
         }
 
         if (hasCubeReflection)
@@ -370,6 +386,10 @@ namespace scene_editor
                 glClearColor(background.r, background.g, background.b, 1.0f);
                 glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
                 const auto view = glm::lookAt(cubeCenter, cubeCenter + directions[face], ups[face]);
+                if (hasIbl && scene.GetEnvironment().Background())
+                {
+                    DrawSky(view, cubeProjection, cubeCenter);
+                }
                 drawScene(view, cubeProjection, cubeCenter, true, false, cubeSphere->Id());
             }
         }
@@ -378,11 +398,16 @@ namespace scene_editor
         glViewport(0, 0, width_, height_);
         glClearColor(background.r, background.g, background.b, 1.0f);
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+        const auto view = camera.View();
+        if (hasIbl && scene.GetEnvironment().Background())
+        {
+            DrawSky(view, projection, camera.Position());
+        }
         glActiveTexture(GL_TEXTURE0);
         glBindTexture(GL_TEXTURE_2D, reflectionTexture_);
         glActiveTexture(GL_TEXTURE1);
         glBindTexture(GL_TEXTURE_CUBE_MAP, cubeReflectionTexture_);
-        drawScene(camera.View(), projection, camera.Position(), false, false, 0);
+        drawScene(view, projection, camera.Position(), false, false, 0);
         glActiveTexture(GL_TEXTURE0);
         glBindTexture(GL_TEXTURE_2D, 0);
         glActiveTexture(GL_TEXTURE1);
@@ -626,6 +651,19 @@ namespace scene_editor
         shadowFarLocation_ = glGetUniformLocation(candidate, "uShadowFar");
         shadowTexelLocation_ = glGetUniformLocation(candidate, "uShadowTexel");
         shadowNearLocation_ = glGetUniformLocation(candidate, "uShadowNear");
+        skyPassLocation_ = glGetUniformLocation(candidate, "uSkyPass");
+        inverseViewProjectionLocation_ = glGetUniformLocation(candidate, "uInverseViewProjection");
+        iblDataLocation_ = glGetUniformLocation(candidate, "uIblData");
+        iblRotationLocation_ = glGetUniformLocation(candidate, "uIblRotation");
+        iblMapLocations_[0] = glGetUniformLocation(candidate, "uIblSky");
+        iblMapLocations_[1] = glGetUniformLocation(candidate, "uIblDiffuse");
+        iblMapLocations_[2] = glGetUniformLocation(candidate, "uIblSpecular");
+        iblMapLocations_[3] = glGetUniformLocation(candidate, "uIblBrdf");
+        // 即使 IBL 关闭，Cube 与 2D 采样器也必须绑定不同纹理单元。
+        for (int index = 0; index < kIblTextures; ++index)
+        {
+            glProgramUniform1i(candidate, iblMapLocations_[index], kIblFirstUnit + index);
+        }
         const GLuint previous = program_;
         program_ = candidate;
         vertexStamp_ = vertexStamp;
@@ -662,6 +700,87 @@ namespace scene_editor
             return nullptr;
         }
         return &mesh;
+    }
+
+    bool Renderer::UploadIbl(const Environment& environment)
+    {
+        if (!environment.Enabled())
+        {
+            return false;
+        }
+        std::string error;
+        const auto data = IblData::Load(environment.Path(), error);
+        if (!data)
+        {
+            return false;
+        }
+        if (data != iblData_)
+        {
+            glDeleteTextures(kIblTextures, iblTextures_.data());
+            glGenTextures(kIblTextures, iblTextures_.data());
+            for (int index = 0; index < kIblTextures; ++index)
+            {
+                const auto& map = data->Map(index);
+                const GLenum target = index == 3 ? GL_TEXTURE_2D : GL_TEXTURE_CUBE_MAP;
+                glBindTexture(target, iblTextures_[index]);
+                for (int level = 0; level < map.Levels(); ++level)
+                {
+                    const int size = map.Size(level);
+                    if (index == 3)
+                    {
+                        glTexImage2D(target, level, GL_RG16F, size, size, 0,
+                            GL_RGBA, GL_FLOAT, map.Pixels(level).data());
+                        continue;
+                    }
+                    for (int face = 0; face < map.Faces(); ++face)
+                    {
+                        const auto* pixels = map.Pixels(level).data() + std::size_t(face) * size * size;
+                        glTexImage2D(GL_TEXTURE_CUBE_MAP_POSITIVE_X + face, level, GL_RGB16F,
+                            size, size, 0, GL_RGBA, GL_FLOAT, pixels);
+                    }
+                }
+                glTexParameteri(target, GL_TEXTURE_MIN_FILTER,
+                    index == 2 ? GL_LINEAR_MIPMAP_LINEAR : GL_LINEAR);
+                glTexParameteri(target, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+                glTexParameteri(target, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+                glTexParameteri(target, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+                if (target == GL_TEXTURE_CUBE_MAP)
+                {
+                    glTexParameteri(target, GL_TEXTURE_WRAP_R, GL_CLAMP_TO_EDGE);
+                }
+            }
+            glBindTexture(GL_TEXTURE_CUBE_MAP, 0);
+            glBindTexture(GL_TEXTURE_2D, 0);
+            iblData_ = data;
+        }
+        for (int index = 0; index < kIblTextures; ++index)
+        {
+            const GLenum target = index == 3 ? GL_TEXTURE_2D : GL_TEXTURE_CUBE_MAP;
+            glActiveTexture(GL_TEXTURE0 + kIblFirstUnit + index);
+            glBindTexture(target, iblTextures_[index]);
+        }
+        glActiveTexture(GL_TEXTURE0);
+        glUseProgram(program_);
+        glUniform4f(iblDataLocation_, 1.0f, environment.Background() ? 1.0f : 0.0f,
+            environment.Intensity(), environment.Exposure());
+        glUniform1f(iblRotationLocation_, environment.Rotation());
+        return true;
+    }
+
+    void Renderer::DrawSky(const glm::mat4& view, const glm::mat4& projection,
+                           const glm::vec3& eye)
+    {
+        glUseProgram(program_);
+        glUniform1i(skyPassLocation_, GL_TRUE);
+        const auto inverseViewProjection = glm::inverse(projection * view);
+        glUniformMatrix4fv(inverseViewProjectionLocation_, 1, GL_FALSE,
+            &inverseViewProjection[0][0]);
+        glUniform3fv(eyeLocation_, 1, &eye.x);
+        glBindVertexArray(sphere_.vao);
+        glDisable(GL_DEPTH_TEST);
+        glDrawArrays(GL_TRIANGLES, 0, 3);
+        glEnable(GL_DEPTH_TEST);
+        glUniform1i(skyPassLocation_, GL_FALSE);
     }
 
     bool Renderer::CreateShadowShader(std::string& error)

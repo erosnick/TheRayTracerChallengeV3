@@ -1842,3 +1842,37 @@ Release 全解决方案复建通过。四 GPU 与 CPU 出图已目视复核，�
 **结果**　Debug、Release 阴影回归通过。Release x64 全解决方案构建通过，输出 `x64/Release/SceneEditor.exe`。近景检查 OpenGL、DX12、Vulkan Raster，立方体受光面未见条纹，接触阴影连续，三者画面一致。完整路径与阴影开关对比见 `E:/Temp/User/raster82/render-paths.png`、`raster-shadows.png`；近景截图分别为 `opengl-near.png`、`dx12-near.png`、`vulkan-near.png`。原场景未改动，未提交或推送。
 
 **限制**　当前阴影图为每面 1024²，使用 3×3 PCF。透明物体不投射光栅硬阴影。
+
+### 85 · 2026-12-31 · IBL/HDRI 与 Runtime 顺序任务
+
+> 继续推进未完成的任务2和任务3
+
+**前置约定**　任务 2 在 Vulkan 主干之后新建分支，覆盖 OpenGL、DX12、Vulkan 的 Raster 与光追路径，并覆盖 CPU Chapter11。任务 3 从任务 2 分支派生 Runtime 程序，不包含场景编辑功能。按顺序完成并分别验证。
+
+**现状分析**　已创建 `feature/ibl-hdri`，从当前 `main` 派生。保留原有 IBL stash 不变，在新工作树应用其初版 OpenEXR 解码、共享预计算数据、OpenGL Raster 接入和 HDRI 资产；与 Vulkan 文件清单合并时只解决项目文件冲突。现有草稿尚未实现 DX12、Vulkan、Compute 和硬件 RT 的 IBL 着色。
+
+**拟定方案**　保留 EXR 线性 HDR 数据，预计算环境背景、漫反射 irradiance、粗糙度分级 specular 与 BRDF LUT；场景保存资源路径、开关、曝光、强度和旋转。三 API 的 Raster、Compute 和硬件 RT 使用相同参数与积分结果。CPU Chapter11 读取相同 EXR/环境参数，并在 PBR/Phong、反射/折射与 miss 路径中采样环境。加入离屏跨路径回归及截图复核。任务 3 复用场景加载与只读渲染，提供独立启动程序及命令行验收入口。
+
+**确认细节**　CPU Chapter11 纳入覆盖。新场景默认启用仓库内置 HDRI，并可在 Inspector 关闭。
+
+#### 85.1 · 2026-12-31 · 当前实现进度
+
+**修复**　DXR HLSL 的背景分支曾误递归调用自身。移除该辅助函数，将背景贴图采样内联到 miss 处理与表面 miss 返回中，避免 DXC 将其判作递归着色器调用。
+
+**扩展**　为共用 IBL 预处理结果增加立方体贴图方向采样接口，保留分级粗糙度贴图访问能力，供后续 CPU 与 Vulkan 路径复用。
+
+**验证**　SceneEditor Release x64 构建通过。OpenGL Raster/Compute、DX12 Raster/DXR、Vulkan Raster/Compute/硬件 RT smoke test 均返回成功并写出 PPM。Chapter11 现有测试为 23 用例/62 断言，通过。
+
+**未完成**　CPU Chapter11 尚未接入环境采样。Vulkan 三条路径尚未接入 IBL 贴图、材质照明与 HDRI 背景。现有 smoke 结果只证明路径可运行，不代表 IBL 已生效。
+
+#### 85.2 · 2026-12-31 · Meadow HDRI 背景复核
+
+> 文件夹里新增了 meadow_2_2k.exr，继续进行
+
+**更正**　先前把画面大面积灰色误判成天空或网格覆盖。切换至 meadow 后确认，灰色区域随测试场景中的地面和墙体一起渲染，HDRI 草地出现在环境背景区域。撤回基于误判增加的逐像素天空重建改动。
+
+**验证**　Release x64 构建通过。使用 meadow 生成 OpenGL Raster、GLSL Compute、DX12 Raster 和 DXR PPM。四条路径均成功，图像中草地环境可见。对照测试场景含有地面与墙体，故灰色面属于场景物体。离屏图像见 E:/Temp/User/ibl-meadow/compare.png。
+
+**未完成**　尚未用无物体 Meadow 场景完成 GUI 验收。Vulkan 与 Chapter11 CPU 的 IBL/HDRI 接入仍待完成。
+
+**空场景回归**　Smoke test 现在允许 Raster 空场景跳过无意义的中心拾取断言。Release x64 重建通过。OpenGL Raster 与 GLSL Compute 在同一 Meadow 空场景输出完整草地 HDRI，网格仅覆盖网格线区域。对比图见 E:/Temp/User/ibl-meadow/empty-compare.png。

@@ -18,6 +18,7 @@
 
 #include "Rhi.h"
 #include "Renderer.h"
+#include "Environment.h"
 
 namespace scene_editor
 {
@@ -68,6 +69,7 @@ namespace scene_editor
         bool CreatePipeline(std::string& error);
         bool CreateShadowMap(std::string& error);
         void RenderShadows(const Scene& scene, const Camera& camera);
+        bool UploadIbl(const Environment& environment, std::string& error);
         Mesh* MeshFor(const SceneObject& object);
         bool CreateRayPipeline(std::string& error);
         bool CreateMeshes(std::string& error);
@@ -85,6 +87,8 @@ namespace scene_editor
         void ReleaseTarget();
         void ReleaseDevice();
         void DrawGrid(const Camera& camera, const glm::mat4& view, const glm::mat4& projection);
+        void DrawSky(const Camera& camera, const glm::mat4& view,
+                     const glm::mat4& projection, const Environment& environment);
         void DrawObject(const SceneObject& object, const Scene& scene, const Camera& camera,
                         const glm::mat4& view, const glm::mat4& projection);
         void UploadDisplayTexture();
@@ -98,6 +102,9 @@ namespace scene_editor
         std::optional<Scene::Snapshot> shadowScene_;
         float shadowFar_ = 1.0f;
         bool shadowPass_ = false;
+        std::array<Microsoft::WRL::ComPtr<ID3D12Resource>, kIblTextures> iblMaps_;
+        Microsoft::WRL::ComPtr<ID3D12DescriptorHeap> iblHeap_;
+        std::shared_ptr<const IblData> iblData_;
         bool rayTracing_ = false;
         bool rayTracingSupported_ = false;
         HMODULE dxcModule_ = nullptr;

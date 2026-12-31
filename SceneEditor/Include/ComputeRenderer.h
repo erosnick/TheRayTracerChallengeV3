@@ -48,6 +48,7 @@ namespace scene_editor
 
         bool CreateProgram(std::string& error);
         bool Compile(GLuint shader, const std::string& source, std::string& error);
+        bool UploadIbl(const Environment& environment);
 
         GLuint program_ = 0;
         std::filesystem::file_time_type shaderStamp_{};
@@ -65,7 +66,15 @@ namespace scene_editor
         GLint intensityLocation_ = -1;
         GLint backgroundLocation_ = -1;
         GLint objectCountLocation_ = -1;
+        GLint iblDataLocation_ = -1;
+        GLint iblRotationLocation_ = -1;
+        GLint iblSkyLocation_ = -1;
+        GLint iblDiffuseLocation_ = -1;
+        GLint iblSpecularLocation_ = -1;
+        GLint iblBrdfLocation_ = -1;
         GLint workGroupSize_[3] = {1, 1, 1};
+        std::array<GLuint, kIblTextures> iblTextures_{};
+        std::shared_ptr<const IblData> iblData_;
         int width_ = 0;
         int height_ = 0;
     };

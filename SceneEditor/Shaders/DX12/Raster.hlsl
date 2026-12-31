@@ -14,10 +14,19 @@ cbuffer RootConstants : register(b0)
     float4 uPatternB;
     float4 uPatternData;
     float4 uShadow;
+    float4 uIblData;
+    float4 uIblRotation;
+    float4 uSkyPass;
+    float4x4 uInverseViewProjection;
 };
 
 TextureCube<float> uShadowMap : register(t0);
+TextureCube<float4> uIblSky : register(t1);
+TextureCube<float4> uIblDiffuse : register(t2);
+TextureCube<float4> uIblSpecular : register(t3);
+Texture2D<float4> uIblBrdf : register(t4);
 SamplerState uShadowSampler : register(s0);
+SamplerState uIblSampler : register(s1);
 
 struct VertexInput
 {
@@ -33,10 +42,23 @@ struct VertexOutput
     float3 objectPosition : TEXCOORD2;
 };
 
-VertexOutput VSMain(VertexInput input)
+VertexOutput VSMain(VertexInput input, uint vertexId : SV_VertexID)
 {
     // 顶点位置在裁剪空间输出，世界位置和法线传给像素着色器计算光照。
     VertexOutput output;
+    if (uSkyPass.x > 0.5)
+    {
+        const float2 points[3] = {float2(-1.0, -1.0), float2(3.0, -1.0), float2(-1.0, 3.0)};
+        const float2 ndc = points[vertexId];
+        const float4 world = mul(uInverseViewProjection, float4(ndc, 1.0, 1.0));
+        output.position = float4(ndc.x, -ndc.y, 0.0, 1.0);
+        // 先插值相机射线，再在像素中归一化。
+        output.worldPosition = world.xyz / world.w - uEye.xyz;
+        output.normal = float3(0.0, 1.0, 0.0);
+        output.objectPosition = 0.0;
+        return output;
+    }
+
     float4 worldPosition = mul(uModel, float4(input.position, 1.0));
     output.position = mul(uMvp, float4(input.position, 1.0));
 
@@ -307,7 +329,32 @@ float3 PbrColor(float3 baseColor, float3 normal, float3 eye, float3 light, float
     return baseColor * uMaterial.x + (diffuse + specular) * normalDotLight * visibility;
 }
 
-float3 GridColor(float3 worldPosition)
+float3 RotateEnvironment(float3 direction)
+{
+    const float c = cos(uIblRotation.x);
+    const float s = sin(uIblRotation.x);
+    return float3(c * direction.x - s * direction.z, direction.y,
+        s * direction.x + c * direction.z);
+}
+
+float3 EnvironmentColor(float3 baseColor, float3 normal, float3 eye)
+{
+    const float metallic = uPbr.x > 0.5 ? saturate(uPbr.y) : 0.0;
+    const float roughness = uPbr.x > 0.5 ? clamp(uPbr.z, 0.04, 1.0)
+        : clamp(sqrt(2.0 / (uMaterial.w + 2.0)), 0.04, 1.0);
+    const float3 f0 = lerp(float3(0.04, 0.04, 0.04), baseColor, metallic);
+    const float3 reflection = RotateEnvironment(reflect(-eye, normal));
+    const float2 brdf = uIblBrdf.Sample(uIblSampler,
+        float2(max(dot(normal, eye), 0.0), roughness)).rg;
+    const float intensity = uIblData.z * exp2(uIblData.w);
+    const float3 diffuse = uIblDiffuse.Sample(uIblSampler, RotateEnvironment(normal)).rgb
+        * baseColor * (1.0 - metallic) * intensity;
+    const float3 specular = uIblSpecular.SampleLevel(uIblSampler, reflection, roughness * 8.0).rgb
+        * (f0 * brdf.x + brdf.y) * intensity;
+    return diffuse + specular;
+}
+
+float4 GridColor(float3 worldPosition)
 {
     // 世界 XZ 平面每单位一格，导数控制像素线宽，与 OpenGL 一致。
     float2 p = worldPosition.xz;
@@ -318,15 +365,22 @@ float3 GridColor(float3 worldPosition)
     grid = lerp(grid, float3(0.65, 0.26, 0.24), 1.0 - smoothstep(0.0, 1.4, abs(p.y) / pixel.y));
     grid = lerp(grid, float3(0.23, 0.43, 0.78), 1.0 - smoothstep(0.0, 1.4, abs(p.x) / pixel.x));
     float fade = 1.0 - smoothstep(4.0, 28.0, distance(uEye.xyz, worldPosition));
-    return lerp(uColor.rgb, grid, gridLine * fade * 0.58);
+    return float4(grid, gridLine * fade * 0.58);
 }
 
 float4 PSMain(VertexOutput input) : SV_TARGET
 {
+    if (uSkyPass.x > 0.5)
+    {
+        const float3 environment = uIblSky.Sample(uIblSampler,
+            RotateEnvironment(normalize(input.worldPosition))).rgb
+            * uIblData.z * exp2(uIblData.w);
+        return float4(pow(environment / (1.0 + environment), 1.0 / 2.2), 1.0);
+    }
     if (uEye.w > 0.5)
     {
         // 网格颜色已处于显示空间，无需再做材质光照或伽马编码。
-        return float4(GridColor(input.worldPosition), 1.0);
+        return GridColor(input.worldPosition);
     }
 
     // DX12 光栅后端复用编辑器材质参数，并在输出前做一次伽马校正。
@@ -349,7 +403,13 @@ float4 PSMain(VertexOutput input) : SV_TARGET
         color += uMaterial.z * specular * visibility;
     }
     color *= uIntensity.rgb;
-    color = pow(saturate(color), 1.0 / 2.2);
+    if (uIblData.x > 0.5)
+    {
+        color += EnvironmentColor(baseColor, normal, eye);
+    }
+    color = uIblData.x > 0.5
+        ? pow(color / (1.0 + color), 1.0 / 2.2)
+        : pow(saturate(color), 1.0 / 2.2);
 
     // 与 OpenGL 视口一致，在伽马校正后叠加选中高亮。
     if (selected)

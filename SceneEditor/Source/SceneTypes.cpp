@@ -284,6 +284,7 @@ namespace scene_editor
         snapshot.lightPosition_ = light_.Position();
         snapshot.lightIntensity_ = light_.Intensity();
         snapshot.rasterShadows_ = light_.RasterShadows();
+        snapshot.environment_ = environment_;
         snapshot.lightSelected_ = lightSelected_;
         return snapshot;
     }
@@ -296,6 +297,7 @@ namespace scene_editor
         light_.Position() = snapshot.lightPosition_;
         light_.Intensity() = snapshot.lightIntensity_;
         light_.RasterShadows() = snapshot.rasterShadows_;
+        environment_ = snapshot.environment_;
         lightSelected_ = snapshot.lightSelected_;
     }
 
@@ -305,6 +307,7 @@ namespace scene_editor
             && light_.Position() == snapshot.lightPosition_
             && light_.Intensity() == snapshot.lightIntensity_
             && light_.RasterShadows() == snapshot.rasterShadows_
+            && environment_ == snapshot.environment_
             && std::ranges::equal(objects_, snapshot.objects_, {}, &SceneObject::Id, &SceneObject::Id)
             && SameObjects(snapshot.objects_);
     }
@@ -315,6 +318,7 @@ namespace scene_editor
         return light_.Position() == saved.light_.Position()
             && light_.Intensity() == saved.light_.Intensity()
             && light_.RasterShadows() == saved.light_.RasterShadows()
+            && environment_ == saved.environment_
             && SameObjects(saved.objects_);
     }
 
