@@ -58,6 +58,15 @@ namespace scene_editor
             UINT indexCount = 0;
         };
 
+        struct RasterCapture
+        {
+            Microsoft::WRL::ComPtr<ID3D12Resource> color;
+            Microsoft::WRL::ComPtr<ID3D12Resource> depth;
+            D3D12_RESOURCE_STATES colorState = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+            UINT width = 0;
+            UINT height = 0;
+        };
+
         static constexpr int kSphereSegments = 48;
         static constexpr int kSphereRings = 24;
         static constexpr float kSphereHalfExtent = 1.0f;
@@ -68,13 +77,20 @@ namespace scene_editor
         bool CreateDevice(std::string& error);
         bool CreatePipeline(std::string& error);
         bool CreateShadowMap(std::string& error);
+        bool CreateCaptureTargets(std::string& error);
         void RenderShadows(const Scene& scene, const Camera& camera);
+        void RenderCaptures(const Scene& scene, const Camera& camera);
+        void DrawCapture(const Scene& scene, const Camera& camera,
+                         const glm::mat4& view, const glm::mat4& projection,
+                         const glm::vec3& eye, std::uint64_t excludedId,
+                         const glm::vec4& clipPlane, UINT width, UINT height,
+                         D3D12_CPU_DESCRIPTOR_HANDLE rtv, D3D12_CPU_DESCRIPTOR_HANDLE dsv);
         bool UploadIbl(const Environment& environment, std::string& error);
         Mesh* MeshFor(const SceneObject& object);
         bool CreateRayPipeline(std::string& error);
         bool CreateMeshes(std::string& error);
         bool CreateObjectMesh(const SceneObject& object, Mesh& mesh, std::string& error);
-        bool CreateTarget(int width, int height);
+        bool CreateTarget(int width, int height, std::string& error);
         bool CreateBuffer(const void* data, UINT64 size,
                           Microsoft::WRL::ComPtr<ID3D12Resource>& buffer,
                           std::string& error);
@@ -85,10 +101,12 @@ namespace scene_editor
         bool BuildRayScene(const Scene& scene, std::string& error);
         void RenderRay(const Scene& scene, const Camera& camera);
         void ReleaseTarget();
+        void ReleaseCaptureTargets();
         void ReleaseDevice();
         void DrawGrid(const Camera& camera, const glm::mat4& view, const glm::mat4& projection);
-        void DrawSky(const Camera& camera, const glm::mat4& view,
-                     const glm::mat4& projection, const Environment& environment);
+        void DrawSky(const glm::mat4& view, const glm::mat4& projection,
+                     const Environment& environment,
+                     const glm::vec3& eye);
         void DrawObject(const SceneObject& object, const Scene& scene, const Camera& camera,
                         const glm::mat4& view, const glm::mat4& projection);
         void UploadDisplayTexture();
@@ -102,6 +120,16 @@ namespace scene_editor
         std::optional<Scene::Snapshot> shadowScene_;
         float shadowFar_ = 1.0f;
         bool shadowPass_ = false;
+        RasterCapture planeCapture_;
+        RasterCapture cubeCapture_;
+        Microsoft::WRL::ComPtr<ID3D12DescriptorHeap> captureRtvHeap_;
+        Microsoft::WRL::ComPtr<ID3D12DescriptorHeap> captureDsvHeap_;
+        D3D12_GPU_DESCRIPTOR_HANDLE rasterSrvStart_{};
+        glm::mat4 reflectionViewProjection_{1.0f};
+        glm::vec4 clipPlane_{};
+        std::uint64_t planeReflectionId_ = 0;
+        std::uint64_t cubeReflectionId_ = 0;
+        bool capturePass_ = false;
         std::array<Microsoft::WRL::ComPtr<ID3D12Resource>, kIblTextures> iblMaps_;
         Microsoft::WRL::ComPtr<ID3D12DescriptorHeap> iblHeap_;
         std::shared_ptr<const IblData> iblData_;

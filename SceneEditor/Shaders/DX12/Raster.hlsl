@@ -18,6 +18,11 @@ cbuffer RootConstants : register(b0)
     float4 uIblRotation;
     float4 uSkyPass;
     float4x4 uInverseViewProjection;
+    // 顺序和含义须与 C++ RasterConstantsGpu 一致。
+    float4x4 uReflectionViewProjection;
+    // optical 的 x/y/z/w 分别是权重、平面开关、Cubemap 开关和捕获通道。
+    float4 uOptical;
+    float4 uClipPlane;
 };
 
 TextureCube<float> uShadowMap : register(t0);
@@ -25,6 +30,9 @@ TextureCube<float4> uIblSky : register(t1);
 TextureCube<float4> uIblDiffuse : register(t2);
 TextureCube<float4> uIblSpecular : register(t3);
 Texture2D<float4> uIblBrdf : register(t4);
+// 反射 SRV 紧接 IBL 描述符，保持 CPU 端偏移一致。
+Texture2D<float4> uPlaneReflection : register(t5);
+TextureCube<float4> uCubeReflection : register(t6);
 SamplerState uShadowSampler : register(s0);
 SamplerState uIblSampler : register(s1);
 
@@ -73,6 +81,8 @@ VertexOutput VSMain(VertexInput input, uint vertexId : SV_VertexID)
 }
 
 static const int kPerlinPermutation[256] = {151,160,137,91,90,15,131,13,201,95,96,53,194,233,7,225,140,36,103,30,69,142,8,99,37,240,21,10,23,190,6,148,247,120,234,75,0,26,197,62,94,252,219,203,117,35,11,32,57,177,33,88,237,149,56,87,174,20,125,136,171,168,68,175,74,165,71,134,139,48,27,166,77,146,158,231,83,111,229,122,60,211,133,230,220,105,92,41,55,46,245,40,244,102,143,54,65,25,63,161,1,216,80,73,209,76,132,187,208,89,18,169,200,196,135,130,116,188,159,86,164,100,109,198,173,186,3,64,52,217,226,250,124,123,5,202,38,147,118,126,255,82,85,212,207,206,59,227,47,16,58,17,182,189,28,42,223,183,170,213,119,248,152,2,44,154,163,70,221,153,101,155,167,43,172,9,129,22,39,253,19,98,108,110,79,113,224,232,178,185,112,104,218,246,97,228,251,34,242,193,238,210,144,12,191,179,162,241,81,51,145,235,249,14,239,107,49,192,214,31,181,199,106,157,184,84,204,176,115,121,50,45,127,4,150,254,138,236,205,93,222,114,67,29,24,72,243,141,128,195,78,66,215,61,156,180};
+
+static const float kClipEpsilon = 0.001;
 
 int PerlinIndex(int value)
 {
@@ -377,6 +387,11 @@ float4 PSMain(VertexOutput input) : SV_TARGET
             * uIblData.z * exp2(uIblData.w);
         return float4(pow(environment / (1.0 + environment), 1.0 / 2.2), 1.0);
     }
+    // 裁剪平面与输入位置都在世界空间，反射捕获只保留目标一侧。
+    if (uOptical.w > 0.5 && dot(uClipPlane, float4(input.worldPosition, 1.0)) < -kClipEpsilon)
+    {
+        discard;
+    }
     if (uEye.w > 0.5)
     {
         // 网格颜色已处于显示空间，无需再做材质光照或伽马编码。
@@ -407,9 +422,31 @@ float4 PSMain(VertexOutput input) : SV_TARGET
     {
         color += EnvironmentColor(baseColor, normal, eye);
     }
-    color = uIblData.x > 0.5
-        ? pow(color / (1.0 + color), 1.0 / 2.2)
-        : pow(saturate(color), 1.0 / 2.2);
+    // 在线性颜色空间混合反射，再由下方路径统一做色调映射和伽马校正。
+    const float reflective = saturate(uOptical.x);
+    if (uOptical.y > 0.5)
+    {
+        // 把世界坐标投到镜像相机，再以 UV 读取平面反射。
+        const float4 reflectionPosition = mul(uReflectionViewProjection,
+            float4(input.worldPosition, 1.0));
+        const float2 uv = reflectionPosition.xy / reflectionPosition.w * 0.5 + 0.5;
+        if (reflectionPosition.w > 0.0 && all(uv >= 0.0) && all(uv <= 1.0))
+        {
+            color = lerp(color, uPlaneReflection.Sample(uIblSampler, uv).rgb, reflective);
+        }
+    }
+    if (uOptical.z > 0.5)
+    {
+        // 球面用视线反射方向采样动态 Cubemap。
+        color = lerp(color,
+            uCubeReflection.Sample(uIblSampler, reflect(-eye, normal)).rgb, reflective);
+    }
+    if (uOptical.w <= 0.5)
+    {
+        color = uIblData.x > 0.5
+            ? pow(color / (1.0 + color), 1.0 / 2.2)
+            : pow(saturate(color), 1.0 / 2.2);
+    }
 
     // 与 OpenGL 视口一致，在伽马校正后叠加选中高亮。
     if (selected)

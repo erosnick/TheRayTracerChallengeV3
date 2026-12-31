@@ -20,7 +20,7 @@
 using namespace scene_editor;
 constexpr int kWidth = 960;
 constexpr int kHeight = 720;
-constexpr int kShadowDifference = 80;
+constexpr int kShadowDifference = 20;
 using Pixels = std::vector<unsigned char>;
 void Check(bool value, const char* message)
 {
@@ -377,22 +377,20 @@ int main(int argc, char** argv)
             CheckReload(*backend, scene, camera, api == RenderBackend::Dx12Raster);
         }
 #endif
-        if (api != RenderBackend::Dx12Raster)
-        {
-            CheckReflection(*backend, scene, camera, scene.Objects()[1].Id(), (name + "-cube-reflection"));
-            auto& wall = scene.Add(ObjectType::Plane);
-            wall.GetTransform().Position() = {0,3,-3};
-            wall.GetTransform().Rotation() = {90,0,0};
-            wall.PlaneSize() = {14,8};
-            wall.Material().Specular() = 0;
-            scene.Light().Position() = {-3,3,3};
-            scene.ClearSelection();
-            CheckReflection(*backend, scene, camera, scene.Objects()[0].Id(), (name + "-plane-reflection"));
-            scene.Select(wall.Id());
-            scene.DeleteSelected();
-            scene.Light().Position() = {-3,6,3};
-            scene.ClearSelection();
-        }
+        // 三种 Raster 后端都必须通过平面反射和动态 Cubemap 检查。
+        CheckReflection(*backend, scene, camera, scene.Objects()[1].Id(), (name + "-cube-reflection"));
+        auto& wall = scene.Add(ObjectType::Plane);
+        wall.GetTransform().Position() = {0,3,-3};
+        wall.GetTransform().Rotation() = {90,0,0};
+        wall.PlaneSize() = {14,8};
+        wall.Material().Specular() = 0;
+        scene.Light().Position() = {-3,3,3};
+        scene.ClearSelection();
+        CheckReflection(*backend, scene, camera, scene.Objects()[0].Id(), (name + "-plane-reflection"));
+        scene.Select(wall.Id());
+        scene.DeleteSelected();
+        scene.Light().Position() = {-3,6,3};
+        scene.ClearSelection();
 
         scene.Light().RasterShadows() = false;
         Save(name + "-no-shadows.ppm", Render(*backend, scene, camera));

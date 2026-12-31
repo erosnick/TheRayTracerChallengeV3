@@ -58,6 +58,12 @@ namespace scene_editor
         };
 
         constexpr std::size_t kRasterBufferSize = 768;
+        constexpr UINT kReflectionSize = 256;
+        // t0 是阴影，t1-t4 是 IBL，反射贴图追加为 t5 和 t6。
+        constexpr UINT kReflectionSrvStart = 1 + kIblTextures;
+        constexpr UINT kRasterSrvCount = kReflectionSrvStart + 2;
+        // 反射目标由一张平面贴图和六个 Cubemap 面组成。
+        constexpr UINT kCaptureCount = 1 + kShadowFaces;
 
         struct RasterConstantsGpu
         {
@@ -81,6 +87,10 @@ namespace scene_editor
             glm::vec4 iblRotation;
             glm::vec4 skyPass;
             glm::mat4 inverseViewProjection;
+            // 顺序与 HLSL RootConstants 对齐，供平面投影和反射混合使用。
+            glm::mat4 reflectionViewProjection;
+            glm::vec4 optical;
+            glm::vec4 clipPlane;
         };
         static_assert(sizeof(RasterConstantsGpu) <= kRasterBufferSize);
 
@@ -257,8 +267,10 @@ namespace scene_editor
         {
             return;
         }
-        if (!CreateTarget(width, height))
+        std::string error;
+        if (!CreateTarget(width, height, error))
         {
+            if (!error.empty()) { OutputDebugStringA((error + "\n").c_str()); }
             ReleaseTarget();
         }
     }
@@ -316,6 +328,8 @@ namespace scene_editor
         ID3D12DescriptorHeap* shadowHeaps[] = {shadowSrvHeap_.Get()};
         commandList_->SetDescriptorHeaps(1, shadowHeaps);
         commandList_->SetPipelineState(pipeline_.Get());
+        // 先生成反射贴图，再把同一描述符堆用于主视口采样。
+        RenderCaptures(scene, camera);
 
         if (colorState_ != D3D12_RESOURCE_STATE_RENDER_TARGET)
         {
@@ -346,7 +360,7 @@ namespace scene_editor
             / static_cast<float>(height_));
         if (iblData_ && scene.GetEnvironment().Enabled() && scene.GetEnvironment().Background())
         {
-            DrawSky(camera, view, projection, scene.GetEnvironment());
+            DrawSky(view, projection, scene.GetEnvironment(), camera.Position());
         }
         DrawGrid(camera, view, projection);
         commandList_->SetPipelineState(pipeline_.Get());
@@ -491,7 +505,7 @@ namespace scene_editor
         // b0 对象常量，t0 阴影 Cubemap，s0 最近点采样用于手动 PCF 比较。
         D3D12_DESCRIPTOR_RANGE shadowRange{};
         shadowRange.RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV;
-        shadowRange.NumDescriptors = 1 + kIblTextures;
+        shadowRange.NumDescriptors = kRasterSrvCount;
         D3D12_ROOT_PARAMETER parameters[2]{parameter, {}};
         parameters[1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
         parameters[1].DescriptorTable = {1, &shadowRange};
@@ -830,7 +844,7 @@ namespace scene_editor
         const D3D12_DESCRIPTOR_HEAP_DESC dsvHeap{D3D12_DESCRIPTOR_HEAP_TYPE_DSV,
             kShadowFaces, D3D12_DESCRIPTOR_HEAP_FLAG_NONE, 0};
         const D3D12_DESCRIPTOR_HEAP_DESC srvHeap{D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV,
-            1 + kIblTextures, D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE, 0};
+            kRasterSrvCount, D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE, 0};
         if (FAILED(device_->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &description,
                 D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, &clear, IID_PPV_ARGS(&shadowMap_)))
             || FAILED(device_->CreateDescriptorHeap(&dsvHeap, IID_PPV_ARGS(&shadowDsvHeap_)))
@@ -905,6 +919,142 @@ namespace scene_editor
             D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
         commandList_->ResourceBarrier(1, &readable);
         shadowScene_ = scene.Capture();
+    }
+
+    void Dx12Renderer::RenderCaptures(const Scene& scene, const Camera& camera)
+    {
+        // 首个可反射平面与球体各生成一份贴图，避免读写同一目标形成递归。
+        const SceneObject* plane = nullptr;
+        const SceneObject* sphere = nullptr;
+        for (const auto& object : scene.Objects())
+        {
+            if (!object.Visible() || object.Material().Reflective() <= 0.0f) { continue; }
+            if (!plane && object.Type() == ObjectType::Plane) { plane = &object; }
+            if (!sphere && object.Type() == ObjectType::Sphere) { sphere = &object; }
+        }
+        planeReflectionId_ = plane && planeCapture_.color ? plane->Id() : 0;
+        cubeReflectionId_ = sphere && cubeCapture_.color ? sphere->Id() : 0;
+        reflectionViewProjection_ = glm::mat4(1.0f);
+        clipPlane_ = glm::vec4(0.0f);
+        const auto projection = camera.Projection(static_cast<float>(width_) / height_);
+
+        if (planeReflectionId_ != 0)
+        {
+            const auto model = Model(*plane);
+            const auto point = glm::vec3(model * glm::vec4(0.0f, 0.0f, 0.0f, 1.0f));
+            auto normal = glm::normalize(glm::mat3(glm::transpose(glm::inverse(model)))
+                * glm::vec3(0.0f, 1.0f, 0.0f));
+            if (glm::dot(camera.Position() - point, normal) < 0.0f) { normal = -normal; }
+            const auto reflectPoint = [&](const glm::vec3& value)
+            {
+                return value - 2.0f * glm::dot(value - point, normal) * normal;
+            };
+            const auto eye = reflectPoint(camera.Position());
+            const auto target = reflectPoint(camera.Target());
+            const auto up = glm::normalize(camera.Up()
+                - 2.0f * glm::dot(camera.Up(), normal) * normal);
+            if (glm::length(target - eye) > 0.00001f
+                && glm::length(glm::cross(target - eye, up)) > 0.00001f)
+            {
+                // 镜像相机负责投影，裁剪平面移除平面背后的场景部分。
+                const auto view = glm::lookAt(eye, target, up);
+                reflectionViewProjection_ = projection * view;
+                clipPlane_ = glm::vec4(normal, -glm::dot(normal, point));
+                // 捕获目标在像素着色器可读与渲染目标之间往返切换。
+                const auto writable = Transition(planeCapture_.color.Get(),
+                    planeCapture_.colorState, D3D12_RESOURCE_STATE_RENDER_TARGET);
+                commandList_->ResourceBarrier(1, &writable);
+                planeCapture_.colorState = D3D12_RESOURCE_STATE_RENDER_TARGET;
+                auto rtv = captureRtvHeap_->GetCPUDescriptorHandleForHeapStart();
+                auto dsv = captureDsvHeap_->GetCPUDescriptorHandleForHeapStart();
+                DrawCapture(scene, camera, view, projection, eye, plane->Id(), clipPlane_,
+                    planeCapture_.width, planeCapture_.height, rtv, dsv);
+                const auto readable = Transition(planeCapture_.color.Get(),
+                    planeCapture_.colorState, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+                commandList_->ResourceBarrier(1, &readable);
+                planeCapture_.colorState = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+            }
+            else
+            {
+                planeReflectionId_ = 0;
+                clipPlane_ = glm::vec4(0.0f);
+            }
+        }
+
+        if (cubeReflectionId_ != 0)
+        {
+            // 从球心沿六个方向各绘制一次，生成动态环境 Cubemap。
+            const auto center = glm::vec3(Model(*sphere) * glm::vec4(0.0f, 0.0f, 0.0f, 1.0f));
+            const auto cubeProjection = glm::perspective(glm::radians(90.0f), 1.0f,
+                kNearPlane, kFarPlane);
+            const auto views = ShadowViews(center);
+            const auto writable = Transition(cubeCapture_.color.Get(), cubeCapture_.colorState,
+                D3D12_RESOURCE_STATE_RENDER_TARGET);
+            commandList_->ResourceBarrier(1, &writable);
+            cubeCapture_.colorState = D3D12_RESOURCE_STATE_RENDER_TARGET;
+            auto rtv = captureRtvHeap_->GetCPUDescriptorHandleForHeapStart();
+            auto dsv = captureDsvHeap_->GetCPUDescriptorHandleForHeapStart();
+            const auto rtvStride = device_->GetDescriptorHandleIncrementSize(
+                D3D12_DESCRIPTOR_HEAP_TYPE_RTV);
+            const auto dsvStride = device_->GetDescriptorHandleIncrementSize(
+                D3D12_DESCRIPTOR_HEAP_TYPE_DSV);
+            rtv.ptr += rtvStride;
+            dsv.ptr += dsvStride;
+            for (int face = 0; face < kShadowFaces; ++face)
+            {
+                DrawCapture(scene, camera, views[face], cubeProjection, center,
+                    sphere->Id(), glm::vec4(0.0f), cubeCapture_.width,
+                    cubeCapture_.height, rtv, dsv);
+                rtv.ptr += rtvStride;
+                dsv.ptr += dsvStride;
+            }
+            const auto readable = Transition(cubeCapture_.color.Get(), cubeCapture_.colorState,
+                D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+            commandList_->ResourceBarrier(1, &readable);
+            cubeCapture_.colorState = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+        }
+        capturePass_ = false;
+        clipPlane_ = glm::vec4(0.0f);
+    }
+
+    void Dx12Renderer::DrawCapture(const Scene& scene, const Camera& camera,
+                                   const glm::mat4& view, const glm::mat4& projection,
+                                   const glm::vec3& eye, std::uint64_t excludedId,
+                                   const glm::vec4& clipPlane, UINT width, UINT height,
+                                   D3D12_CPU_DESCRIPTOR_HANDLE rtv,
+                                   D3D12_CPU_DESCRIPTOR_HANDLE dsv)
+    {
+        // 捕获通道绘制天空和其余物体，不采样反射目标以避免反馈。
+        capturePass_ = true;
+        clipPlane_ = clipPlane;
+        const float background[] = {kCornflowerBlue[0], kCornflowerBlue[1],
+            kCornflowerBlue[2], 1.0f};
+        commandList_->OMSetRenderTargets(1, &rtv, FALSE, &dsv);
+        commandList_->ClearRenderTargetView(rtv, background, 0, nullptr);
+        commandList_->ClearDepthStencilView(dsv, D3D12_CLEAR_FLAG_DEPTH, 1.0f, 0, 0, nullptr);
+        const D3D12_VIEWPORT viewport{0.0f, 0.0f, static_cast<float>(width),
+            static_cast<float>(height), 0.0f, 1.0f};
+        const D3D12_RECT scissor{0, 0, static_cast<LONG>(width), static_cast<LONG>(height)};
+        commandList_->RSSetViewports(1, &viewport);
+        commandList_->RSSetScissorRects(1, &scissor);
+        commandList_->SetGraphicsRootSignature(rootSignature_.Get());
+        commandList_->SetGraphicsRootDescriptorTable(1,
+            shadowSrvHeap_->GetGPUDescriptorHandleForHeapStart());
+        commandList_->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        const auto& environment = scene.GetEnvironment();
+        if (iblData_ && environment.Enabled() && environment.Background())
+        {
+            DrawSky(view, projection, environment, eye);
+        }
+        commandList_->SetPipelineState(pipeline_.Get());
+        for (const auto& object : scene.Objects())
+        {
+            if (object.Visible() && object.Id() != excludedId)
+            {
+                DrawObject(object, scene, camera, view, projection);
+            }
+        }
+        capturePass_ = false;
     }
 
     bool Dx12Renderer::CreateRayPipeline(std::string& error)
@@ -1286,7 +1436,7 @@ namespace scene_editor
         return true;
     }
 
-    bool Dx12Renderer::CreateTarget(int width, int height)
+    bool Dx12Renderer::CreateTarget(int width, int height, std::string& error)
     {
         // 同时创建两类目标：DX12 离屏纹理用于渲染，OpenGL 纹理用于 ImGui 显示。
         ReleaseTarget();
@@ -1371,7 +1521,129 @@ namespace scene_editor
         {
             return false;
         }
+        if (!rayTracing_ && !CreateCaptureTargets(error))
+        {
+            return false;
+        }
         colorState_ = initialState;
+        return true;
+    }
+
+    bool Dx12Renderer::CreateCaptureTargets(std::string& error)
+    {
+        // 平面贴图匹配视口尺寸，球体 Cubemap 限制分辨率以控制每帧开销。
+        const auto cubeSize = std::max(1u, std::min({kReflectionSize,
+            static_cast<UINT>(width_), static_cast<UINT>(height_)}));
+        const D3D12_HEAP_PROPERTIES heap{D3D12_HEAP_TYPE_DEFAULT,
+            D3D12_CPU_PAGE_PROPERTY_UNKNOWN, D3D12_MEMORY_POOL_UNKNOWN, 1, 1};
+        const float background[] = {kCornflowerBlue[0], kCornflowerBlue[1],
+            kCornflowerBlue[2], 1.0f};
+        const D3D12_CLEAR_VALUE colorClear{DXGI_FORMAT_R8G8B8A8_UNORM,
+            {background[0], background[1], background[2], background[3]}};
+        const D3D12_CLEAR_VALUE depthClear{DXGI_FORMAT_D24_UNORM_S8_UINT, {1.0f, 0}};
+        const D3D12_DESCRIPTOR_HEAP_DESC rtvDescription{D3D12_DESCRIPTOR_HEAP_TYPE_RTV,
+            kCaptureCount, D3D12_DESCRIPTOR_HEAP_FLAG_NONE, 0};
+        const D3D12_DESCRIPTOR_HEAP_DESC dsvDescription{D3D12_DESCRIPTOR_HEAP_TYPE_DSV,
+            kCaptureCount, D3D12_DESCRIPTOR_HEAP_FLAG_NONE, 0};
+        if (FAILED(device_->CreateDescriptorHeap(&rtvDescription,
+                IID_PPV_ARGS(&captureRtvHeap_)))
+            || FAILED(device_->CreateDescriptorHeap(&dsvDescription,
+                IID_PPV_ARGS(&captureDsvHeap_))))
+        {
+            error = "DX12 反射描述符堆创建失败";
+            return false;
+        }
+
+        const auto createTarget = [&](RasterCapture& target, UINT width, UINT height,
+                                      UINT slices, UINT rtvIndex, UINT srvIndex)
+        {
+            auto color = TextureDesc(DXGI_FORMAT_R8G8B8A8_UNORM, width, height,
+                D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET);
+            color.DepthOrArraySize = static_cast<UINT16>(slices);
+            if (FAILED(device_->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE,
+                    &color, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, &colorClear,
+                    IID_PPV_ARGS(&target.color))))
+            {
+                error = "DX12 反射颜色目标创建失败";
+                return false;
+            }
+
+            auto depth = TextureDesc(DXGI_FORMAT_D24_UNORM_S8_UINT, width, height,
+                D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL);
+            depth.DepthOrArraySize = static_cast<UINT16>(slices);
+            if (FAILED(device_->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE,
+                    &depth, D3D12_RESOURCE_STATE_DEPTH_WRITE, &depthClear,
+                    IID_PPV_ARGS(&target.depth))))
+            {
+                error = "DX12 反射深度目标创建失败";
+                return false;
+            }
+
+            auto rtv = captureRtvHeap_->GetCPUDescriptorHandleForHeapStart();
+            rtv.ptr += rtvIndex * device_->GetDescriptorHandleIncrementSize(
+                D3D12_DESCRIPTOR_HEAP_TYPE_RTV);
+            auto dsv = captureDsvHeap_->GetCPUDescriptorHandleForHeapStart();
+            dsv.ptr += rtvIndex * device_->GetDescriptorHandleIncrementSize(
+                D3D12_DESCRIPTOR_HEAP_TYPE_DSV);
+            for (UINT face = 0; face < slices; ++face)
+            {
+                D3D12_RENDER_TARGET_VIEW_DESC rtvView{};
+                D3D12_DEPTH_STENCIL_VIEW_DESC dsvView{};
+                if (slices == 1)
+                {
+                    rtvView.ViewDimension = D3D12_RTV_DIMENSION_TEXTURE2D;
+                    dsvView.ViewDimension = D3D12_DSV_DIMENSION_TEXTURE2D;
+                }
+                else
+                {
+                    rtvView.ViewDimension = D3D12_RTV_DIMENSION_TEXTURE2DARRAY;
+                    rtvView.Texture2DArray.FirstArraySlice = face;
+                    rtvView.Texture2DArray.ArraySize = 1;
+                    dsvView.ViewDimension = D3D12_DSV_DIMENSION_TEXTURE2DARRAY;
+                    dsvView.Texture2DArray.FirstArraySlice = face;
+                    dsvView.Texture2DArray.ArraySize = 1;
+                }
+                rtvView.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+                dsvView.Format = DXGI_FORMAT_D24_UNORM_S8_UINT;
+                device_->CreateRenderTargetView(target.color.Get(), &rtvView, rtv);
+                device_->CreateDepthStencilView(target.depth.Get(), &dsvView, dsv);
+                rtv.ptr += device_->GetDescriptorHandleIncrementSize(
+                    D3D12_DESCRIPTOR_HEAP_TYPE_RTV);
+                dsv.ptr += device_->GetDescriptorHandleIncrementSize(
+                    D3D12_DESCRIPTOR_HEAP_TYPE_DSV);
+            }
+
+            D3D12_SHADER_RESOURCE_VIEW_DESC srv{};
+            srv.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+            srv.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+            if (slices == 1)
+            {
+                srv.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+                srv.Texture2D.MipLevels = 1;
+            }
+            else
+            {
+                srv.ViewDimension = D3D12_SRV_DIMENSION_TEXTURECUBE;
+                srv.TextureCube.MipLevels = 1;
+            }
+            auto handle = shadowSrvHeap_->GetCPUDescriptorHandleForHeapStart();
+            // SRV 偏移与 Raster.hlsl 的 t5/t6 声明一致。
+            handle.ptr += srvIndex * device_->GetDescriptorHandleIncrementSize(
+                D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+            device_->CreateShaderResourceView(target.color.Get(), &srv, handle);
+            target.colorState = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+            target.width = width;
+            target.height = height;
+            return true;
+        };
+
+        if (!createTarget(planeCapture_, static_cast<UINT>(width_),
+                static_cast<UINT>(height_), 1, 0, kReflectionSrvStart)
+            || !createTarget(cubeCapture_, cubeSize, cubeSize, kShadowFaces, 1,
+                kReflectionSrvStart + 1))
+        {
+            return false;
+        }
         return true;
     }
 
@@ -1671,6 +1943,7 @@ namespace scene_editor
         // 目标尺寸变化或关闭时释放与视口大小相关的资源。
         WaitGpu();
         rasterConstantBuffers_.clear();
+        ReleaseCaptureTargets();
         readback_.Reset();
         depthTarget_.Reset();
         colorTarget_.Reset();
@@ -1680,6 +1953,19 @@ namespace scene_editor
         height_ = 0;
         colorState_ = D3D12_RESOURCE_STATE_RENDER_TARGET;
         pixels_.clear();
+    }
+
+    void Dx12Renderer::ReleaseCaptureTargets()
+    {
+        planeCapture_ = {};
+        cubeCapture_ = {};
+        captureRtvHeap_.Reset();
+        captureDsvHeap_.Reset();
+        reflectionViewProjection_ = glm::mat4(1.0f);
+        clipPlane_ = glm::vec4(0.0f);
+        planeReflectionId_ = 0;
+        cubeReflectionId_ = 0;
+        capturePass_ = false;
     }
 
     void Dx12Renderer::ReleaseDevice()
@@ -1713,11 +1999,12 @@ namespace scene_editor
         commandList_->DrawIndexedInstanced(plane_.indexCount, 1, 0, 0, 0);
     }
 
-    void Dx12Renderer::DrawSky(const Camera& camera, const glm::mat4& view,
-                               const glm::mat4& projection, const Environment& environment)
+    void Dx12Renderer::DrawSky(const glm::mat4& view, const glm::mat4& projection,
+                               const Environment& environment,
+                               const glm::vec3& eye)
     {
         RasterConstantsGpu values{};
-        values.eye = glm::vec4(camera.Position(), 0.0f);
+        values.eye = glm::vec4(eye, 0.0f);
         values.iblData = glm::vec4(1.0f, 1.0f, environment.Intensity(), environment.Exposure());
         values.iblRotation = glm::vec4(environment.Rotation(), 0.0f, 0.0f, 0.0f);
         values.skyPass.x = 1.0f;
@@ -1778,6 +2065,15 @@ namespace scene_editor
             glm::vec4(0.0f),
             glm::inverse(projection * view)
         };
+        const bool planeReflection = !capturePass_ && object.Id() == planeReflectionId_;
+        const bool cubeReflection = !capturePass_ && object.Id() == cubeReflectionId_;
+        values.reflectionViewProjection = reflectionViewProjection_;
+        // x 是混合权重，y/z 选择平面或球体，w 禁用捕获通道中的递归采样。
+        values.optical = glm::vec4(planeReflection || cubeReflection
+                ? material.Reflective() : 0.0f,
+            planeReflection ? 1.0f : 0.0f, cubeReflection ? 1.0f : 0.0f,
+            capturePass_ ? 1.0f : 0.0f);
+        values.clipPlane = clipPlane_;
 
         std::array<std::uint8_t, kRasterBufferSize> bytes{};
         std::memcpy(bytes.data(), &values, sizeof(values));

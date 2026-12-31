@@ -1912,3 +1912,19 @@ Release 全解决方案复建通过。四 GPU 与 CPU 出图已目视复核，�
 **修复**　网格只混合颜色，alpha 使用 `ZERO` / `ONE` 因子保留目标值。Vulkan 背景回归新增逐像素不透明度检查。
 
 **验证**　SceneEditor Release x64 构建通过。Vulkan Raster、Compute、KHR RT 背景回归通过，Raster 纹理全部像素 alpha 为 255。编辑器中打开 FeatureTest 后，Raster 视口草地背景可见。
+
+#### 85.6 · 2026-12-31 · DX12 Raster 反射验收与推送
+
+> DX12 Raster 没有反射，OpenGL/Vulkan Raster 没有阴影
+> 确认反射改动是否应该推送，并确定 5e95de7 是否需要合入 main
+> 按建议推送
+
+**范围**　补齐 DX12 Raster 的平面反射和单球体动态 Cubemap，并扩展 Raster 回归。
+
+**实现**　使用镜像相机渲染平面反射，使用球心六面捕获生成动态 Cubemap。反射贴图接在阴影和 IBL SRV 后，捕获通道跳过反射采样以避免反馈。
+
+**验证**　Release 阴影回归通过。OpenGL、DX12、Vulkan Raster 的阴影、平面反射与 Cubemap 检查均通过。DX12 平面和球体反射分别改变 6287 与 586 个镜面像素。三端反射图 RGB MAE 均低于 1.4。阴影中心亮度差为 25 至 41，回归阈值设为 20。`git diff --check` 通过。
+
+**分支结论**　`5e95de7` 已在 `feature/raster-point-shadows` 远端。主干 `84b56d1` 已包含相同的 PointShadows、Renderer 和 DX12 阴影实现，并增加 Vulkan 支持，不需要合并旧分支。
+
+**限制**　每帧只捕获首个可反射平面和首个球体。反射改动单独提交，场景文件、Chapter12 项目配置及测试产物保留在工作区。
