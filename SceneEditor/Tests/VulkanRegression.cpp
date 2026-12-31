@@ -21,6 +21,7 @@ namespace scene_editor
     {
         constexpr int kWidth = 320;
         constexpr int kHeight = 240;
+        constexpr std::uint8_t kOpaqueAlpha = 255;
         constexpr double kRayTolerance = 0.25;
         constexpr std::size_t kMinChanged = 50;
         using Pixels = std::vector<std::uint8_t>;
@@ -83,6 +84,15 @@ namespace scene_editor
             }
             std::cout << name << " changed pixels " << changed << '\n';
             Require(changed >= kMinChanged, std::string(name) + " did not update");
+        }
+
+        void CheckOpaqueAlpha(const Pixels& pixels, const char* name)
+        {
+            for (std::size_t index = 3; index < pixels.size(); index += 4)
+            {
+                Require(pixels[index] == kOpaqueAlpha,
+                    std::string(name) + " changed background alpha");
+            }
         }
 
         Pixels CheckRays(IViewportBackend& hardware, IViewportBackend& compute,
@@ -176,7 +186,9 @@ namespace scene_editor
             const auto errorToGlsl = Difference(dxr, reference);
             std::cout << "Empty scene DXR/GLSL RGB MAE " << errorToGlsl << '\n';
             Require(errorToGlsl < kRayTolerance, "DXR empty HDRI mismatch");
-            check(draw(RenderBackend::VulkanCompute, false, "ibl-vulkan-raster.ppm"), "Vulkan Raster");
+            const auto vulkanRaster = draw(RenderBackend::VulkanCompute, false, "ibl-vulkan-raster.ppm");
+            CheckOpaqueAlpha(vulkanRaster, "Vulkan Raster");
+            check(vulkanRaster, "Vulkan Raster");
             check(draw(RenderBackend::VulkanCompute, true, "ibl-vulkan-compute.ppm"), "Vulkan Compute");
             check(draw(RenderBackend::VulkanRayTracing, true, "ibl-vulkan-rt.ppm"), "Vulkan RT");
         }

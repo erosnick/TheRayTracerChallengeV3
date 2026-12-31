@@ -1902,3 +1902,13 @@ Release 全解决方案复建通过。四 GPU 与 CPU 出图已目视复核，�
 **验收归档**　从 `E:/Temp/User` 按原目录结构复制 YAML、PNG、PPM 至 `TestArtifacts/User`。当前副本 2364 个文件，约 1.48 GiB，源文件未改动。
 
 **遗留**　Runtime 项目和功能尚未提交推送。
+
+#### 85.5 · 2026-12-31 · Vulkan Raster 背景复核
+
+**现象**　截图中的 Vulkan Raster 在墙体两侧和地板外显示深色，Compute 同区域显示 meadow HDRI。
+
+**根因**　Raster 网格混合把目标 alpha 替换为网格片元 alpha。背景 RGB 正常，alpha 被压低后，ImGui 合成透出深色底。
+
+**修复**　网格只混合颜色，alpha 使用 `ZERO` / `ONE` 因子保留目标值。Vulkan 背景回归新增逐像素不透明度检查。
+
+**验证**　SceneEditor Release x64 构建通过。Vulkan Raster、Compute、KHR RT 背景回归通过，Raster 纹理全部像素 alpha 为 255。编辑器中打开 FeatureTest 后，Raster 视口草地背景可见。
