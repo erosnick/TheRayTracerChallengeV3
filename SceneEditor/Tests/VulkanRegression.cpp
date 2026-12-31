@@ -176,6 +176,9 @@ namespace scene_editor
             const auto errorToGlsl = Difference(dxr, reference);
             std::cout << "Empty scene DXR/GLSL RGB MAE " << errorToGlsl << '\n';
             Require(errorToGlsl < kRayTolerance, "DXR empty HDRI mismatch");
+            check(draw(RenderBackend::VulkanCompute, false, "ibl-vulkan-raster.ppm"), "Vulkan Raster");
+            check(draw(RenderBackend::VulkanCompute, true, "ibl-vulkan-compute.ppm"), "Vulkan Compute");
+            check(draw(RenderBackend::VulkanRayTracing, true, "ibl-vulkan-rt.ppm"), "Vulkan RT");
         }
 
         void CheckBlends(IViewportBackend& dxr, IViewportBackend& compute,
@@ -299,6 +302,7 @@ namespace scene_editor
             constexpr float cameraDistance = 4.0f;
             constexpr int centerOffset = (kHeight / 2 * kWidth + kWidth / 2) * 4;
             Scene scene;
+            scene.GetEnvironment().Enabled() = false;
             scene.Add(ObjectType::Sphere).Material().Reflective() = 1.0f;
             scene.Find(scene.Objects()[0].Id())->Material().Ambient() = 0.0f;
             scene.Find(scene.Objects()[0].Id())->Material().Diffuse() = 0.0f;

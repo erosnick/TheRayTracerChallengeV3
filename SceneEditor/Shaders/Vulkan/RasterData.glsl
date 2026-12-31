@@ -1,6 +1,7 @@
 layout(set = 0, binding = 0, std140) uniform DrawData
 {
     mat4 viewProjection;
+    mat4 inverseViewProjection;
     mat4 model;
     mat4 inverseModel;
     mat4 inversePattern;
@@ -20,4 +21,6 @@ layout(set = 0, binding = 0, std140) uniform DrawData
     vec4 clipPlane;
     vec4 optical;
     vec4 shadow;
+    vec4 iblData;
+    vec4 iblRotation;
 } drawData;

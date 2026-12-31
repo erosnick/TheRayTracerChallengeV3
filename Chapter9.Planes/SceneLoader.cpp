@@ -321,7 +321,7 @@ std::shared_ptr<const Pattern> makePattern(const PatternData& data)
 }
 }
 
-LoadedScene loadScene(const std::filesystem::path& path)
+LoadedScene loadScene(const std::filesystem::path& path, bool withIbl)
 {
     std::ifstream input(path);
     if (!input)
@@ -338,6 +338,8 @@ LoadedScene loadScene(const std::filesystem::path& path)
     Tuple up = vector(0, 1, 0);
     Tuple lightPosition = point(0, 0, 0);
     Color lightIntensity(1, 1, 1);
+    bool inEnvironment = false;
+    scene_editor::Environment environmentSettings;
     std::vector<ObjectData> objects;
     ObjectData* currentObject = nullptr;
     bool inTransform = false;
@@ -356,6 +358,7 @@ LoadedScene loadScene(const std::filesystem::path& path)
 
         if (line == "camera:")
         {
+            inEnvironment = false;
             currentObject = nullptr;
             inTransform = false;
             inPattern = false;
@@ -363,6 +366,7 @@ LoadedScene loadScene(const std::filesystem::path& path)
         }
         if (line == "light:")
         {
+            inEnvironment = false;
             currentObject = nullptr;
             inTransform = false;
             inPattern = false;
@@ -370,9 +374,18 @@ LoadedScene loadScene(const std::filesystem::path& path)
         }
         if (line == "objects:")
         {
+            inEnvironment = false;
             currentObject = nullptr;
             inTransform = false;
             inPattern = false;
+            continue;
+        }
+        if (line == "environment:")
+        {
+            currentObject = nullptr;
+            inTransform = false;
+            inPattern = false;
+            inEnvironment = true;
             continue;
         }
         if (line.rfind("- type:", 0) == 0)
@@ -492,9 +505,41 @@ LoadedScene loadScene(const std::filesystem::path& path)
         {
             lightPosition = tuple3(value, true);
         }
-        else if (key == "intensity")
+        else if (key == "intensity" && !inEnvironment)
         {
             lightIntensity = color(value);
+        }
+        else if (inEnvironment && key == "enabled")
+        {
+            environmentSettings.Enabled() = value == "true";
+        }
+        else if (inEnvironment && key == "background")
+        {
+            environmentSettings.Background() = value == "true";
+        }
+        else if (inEnvironment && key == "intensity")
+        {
+            environmentSettings.Intensity() = static_cast<float>(scalar("x:" + value));
+        }
+        else if (inEnvironment && key == "rotation")
+        {
+            environmentSettings.Rotation() = static_cast<float>(scalar("x:" + value));
+        }
+        else if (inEnvironment && key == "exposure")
+        {
+            environmentSettings.Exposure() = static_cast<float>(scalar("x:" + value));
+        }
+        else if (inEnvironment && key == "file")
+        {
+            std::string file = value;
+            if (file.size() >= 2 && (file.front() == '\"' || file.front() == '\'')
+                && file.back() == file.front())
+            {
+                file = file.substr(1, file.size() - 2);
+            }
+            const auto environmentPath = std::filesystem::path(file);
+            environmentSettings.Path() = environmentPath.is_absolute()
+                ? file : (path.parent_path() / environmentPath).string();
         }
     }
 
@@ -520,6 +565,30 @@ LoadedScene loadScene(const std::filesystem::path& path)
     }
     scene.camera->setTransform(view);
     scene.world.setLight(pointLight(lightPosition, lightIntensity));
+    if (withIbl && environmentSettings.Enabled())
+    {
+        if (environmentSettings.Path() == scene_editor::kDefaultHdri)
+        {
+            auto folder = std::filesystem::absolute(path).parent_path();
+            while (!folder.empty())
+            {
+                const auto candidate = folder / "SceneEditor" / scene_editor::kDefaultHdri;
+                if (std::filesystem::exists(candidate))
+                {
+                    environmentSettings.Path() = candidate.string();
+                    break;
+                }
+                folder = folder.parent_path();
+            }
+        }
+        std::string error;
+        scene.world.environment_ = scene_editor::IblData::Load(environmentSettings.Path(), error);
+        if (!scene.world.environment_)
+        {
+            throw std::runtime_error("Unable to load environment: " + error);
+        }
+    }
+    scene.world.environmentSettings_ = environmentSettings;
 
     for (const ObjectData& data : objects)
     {

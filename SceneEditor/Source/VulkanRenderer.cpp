@@ -310,6 +310,187 @@ namespace scene_editor
         return true;
     }
 
+    bool VulkanRenderer::MakeIblMap(const IblData& data, int index,
+        IblTexture& texture, std::string& error)
+    {
+        const auto& map = data.Map(index);
+        const uint32_t layers = index < 3 ? kIblFaces : 1;
+        const VkFormat format = VK_FORMAT_R32G32B32A32_SFLOAT;
+        VkImageCreateInfo imageInfo{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
+        imageInfo.flags = index < 3 ? VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT : 0;
+        imageInfo.imageType = VK_IMAGE_TYPE_2D;
+        imageInfo.format = format;
+        imageInfo.extent = {static_cast<uint32_t>(map.Size()), static_cast<uint32_t>(map.Size()), 1};
+        imageInfo.mipLevels = static_cast<uint32_t>(map.Levels());
+        imageInfo.arrayLayers = layers;
+        imageInfo.samples = VK_SAMPLE_COUNT_1_BIT;
+        imageInfo.tiling = VK_IMAGE_TILING_OPTIMAL;
+        imageInfo.usage = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+        imageInfo.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+        if (vkCreateImage(device_, &imageInfo, nullptr, &texture.image) != VK_SUCCESS)
+        {
+            error = "Vulkan IBL image creation failed";
+            return false;
+        }
+
+        VkMemoryRequirements requirements{};
+        vkGetImageMemoryRequirements(device_, texture.image, &requirements);
+        uint32_t memoryType = 0;
+        if (!FindMemory(requirements.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, memoryType))
+        {
+            error = "Vulkan IBL memory type unavailable";
+            return false;
+        }
+        VkMemoryAllocateInfo allocation{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+        allocation.allocationSize = requirements.size;
+        allocation.memoryTypeIndex = memoryType;
+        if (vkAllocateMemory(device_, &allocation, nullptr, &texture.memory) != VK_SUCCESS
+            || vkBindImageMemory(device_, texture.image, texture.memory, 0) != VK_SUCCESS)
+        {
+            error = "Vulkan IBL memory allocation failed";
+            return false;
+        }
+
+        VkImageViewCreateInfo viewInfo{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+        viewInfo.image = texture.image;
+        viewInfo.viewType = index < 3 ? VK_IMAGE_VIEW_TYPE_CUBE : VK_IMAGE_VIEW_TYPE_2D;
+        viewInfo.format = format;
+        viewInfo.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0,
+            static_cast<uint32_t>(map.Levels()), 0, layers};
+        if (vkCreateImageView(device_, &viewInfo, nullptr, &texture.view) != VK_SUCCESS)
+        {
+            error = "Vulkan IBL image view creation failed";
+            return false;
+        }
+
+        std::vector<VkBufferImageCopy> regions;
+        VkDeviceSize byteCount = 0;
+        for (int level = 0; level < map.Levels(); ++level)
+        {
+            const VkDeviceSize faceBytes = static_cast<VkDeviceSize>(map.Size(level))
+                * map.Size(level) * sizeof(glm::vec4);
+            regions.push_back({byteCount, 0, 0,
+                {VK_IMAGE_ASPECT_COLOR_BIT, static_cast<uint32_t>(level), 0, layers},
+                {0, 0, 0}, {static_cast<uint32_t>(map.Size(level)),
+                    static_cast<uint32_t>(map.Size(level)), 1}});
+            byteCount += faceBytes * layers;
+        }
+        Buffer staging;
+        if (!CreateBuffer(byteCount, VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+                VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
+                staging, error))
+        {
+            return false;
+        }
+        VkDeviceSize offset = 0;
+        for (int level = 0; level < map.Levels(); ++level)
+        {
+            const auto& pixels = map.Pixels(level);
+            const size_t count = static_cast<size_t>(map.Size(level)) * map.Size(level) * layers;
+            const size_t size = count * sizeof(glm::vec4);
+            std::memcpy(static_cast<char*>(staging.mapped) + offset, pixels.data(), size);
+            offset += size;
+        }
+
+        vkResetFences(device_, 1, &fence_);
+        vkResetCommandBuffer(commandBuffer_, 0);
+        VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+        begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+        vkBeginCommandBuffer(commandBuffer_, &begin);
+        VkImageMemoryBarrier barrier{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+        barrier.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+        barrier.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+        barrier.newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+        barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        barrier.image = texture.image;
+        barrier.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0,
+            static_cast<uint32_t>(map.Levels()), 0, layers};
+        vkCmdPipelineBarrier(commandBuffer_, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
+            VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 1, &barrier);
+        vkCmdCopyBufferToImage(commandBuffer_, staging.handle, texture.image,
+            VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, static_cast<uint32_t>(regions.size()), regions.data());
+        barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+        barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+        barrier.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+        barrier.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+        VkPipelineStageFlags shaderStages = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT
+            | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;
+        if (path_ == VulkanPath::RayTracing)
+        {
+            shaderStages |= VK_PIPELINE_STAGE_RAY_TRACING_SHADER_BIT_KHR;
+        }
+        vkCmdPipelineBarrier(commandBuffer_, VK_PIPELINE_STAGE_TRANSFER_BIT, shaderStages,
+            0, 0, nullptr, 0, nullptr, 1, &barrier);
+        vkEndCommandBuffer(commandBuffer_);
+        VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO};
+        submit.commandBufferCount = 1;
+        submit.pCommandBuffers = &commandBuffer_;
+        const auto submitted = vkQueueSubmit(queue_, 1, &submit, fence_) == VK_SUCCESS
+            && vkWaitForFences(device_, 1, &fence_, VK_TRUE, UINT64_MAX) == VK_SUCCESS;
+        ReleaseBuffer(staging);
+        if (!submitted)
+        {
+            error = "Vulkan IBL upload failed";
+            return false;
+        }
+        return true;
+    }
+
+    bool VulkanRenderer::LoadIbl(const Environment& environment, std::string& error)
+    {
+        if (iblData_ && iblPath_ == environment.Path())
+        {
+            return true;
+        }
+
+        auto data = IblData::Load(environment.Path(), error);
+        if (!data)
+        {
+            return false;
+        }
+        DropIbl();
+        for (int index = 0; index < kIblTextures; ++index)
+        {
+            if (!MakeIblMap(*data, index, iblTextures_[index], error))
+            {
+                DropIbl();
+                return false;
+            }
+        }
+        VkSamplerCreateInfo sampler{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
+        sampler.magFilter = VK_FILTER_LINEAR;
+        sampler.minFilter = VK_FILTER_LINEAR;
+        sampler.mipmapMode = VK_SAMPLER_MIPMAP_MODE_LINEAR;
+        sampler.addressModeU = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+        sampler.addressModeV = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+        sampler.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+        sampler.maxLod = static_cast<float>(data->Map(2).Levels() - 1);
+        if (vkCreateSampler(device_, &sampler, nullptr, &iblSampler_) != VK_SUCCESS)
+        {
+            error = "Vulkan IBL sampler creation failed";
+            DropIbl();
+            return false;
+        }
+        iblData_ = std::move(data);
+        iblPath_ = environment.Path();
+        return true;
+    }
+
+    void VulkanRenderer::DropIbl()
+    {
+        for (auto& texture : iblTextures_)
+        {
+            if (texture.view) { vkDestroyImageView(device_, texture.view, nullptr); }
+            if (texture.image) { vkDestroyImage(device_, texture.image, nullptr); }
+            if (texture.memory) { vkFreeMemory(device_, texture.memory, nullptr); }
+            texture = {};
+        }
+        if (iblSampler_) { vkDestroySampler(device_, iblSampler_, nullptr); iblSampler_ = VK_NULL_HANDLE; }
+        iblData_.reset();
+        iblPath_.clear();
+    }
+
     bool VulkanRenderer::CreateGeometry(std::string& error)
     {
         std::vector<Vertex> sphereVertices;
@@ -649,6 +830,11 @@ namespace scene_editor
             {2, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, stages, nullptr},
             {3, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, stages, nullptr}
         };
+        for (uint32_t binding = 5; binding <= 8; ++binding)
+        {
+            bindings.push_back({binding, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+                1, stages, nullptr});
+        }
         if (path_ == VulkanPath::RayTracing)
         {
             bindings.push_back({4, VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, 1, stages, nullptr});
@@ -665,7 +851,8 @@ namespace scene_editor
         std::vector<VkDescriptorPoolSize> poolSizes = {
             {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1},
             {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 2},
-            {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1}
+            {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1},
+            {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 4}
         };
         if (path_ == VulkanPath::RayTracing)
         {
@@ -807,7 +994,11 @@ namespace scene_editor
                 VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
             {1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
             {2, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
-            {3, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr}
+            {3, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
+            {4, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
+            {5, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
+            {6, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
+            {7, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr}
         };
         VkDescriptorSetLayoutCreateInfo descriptorInfo{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
         descriptorInfo.bindingCount = static_cast<uint32_t>(std::size(bindings));
@@ -821,7 +1012,7 @@ namespace scene_editor
         }
         const VkDescriptorPoolSize poolSizes[] = {
             {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, 3},
-            {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 9}
+            {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 21}
         };
         VkDescriptorPoolCreateInfo poolInfo{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
         poolInfo.maxSets = 3;
@@ -930,6 +1121,13 @@ namespace scene_editor
         }
         depth.depthWriteEnable = VK_FALSE;
         depth.depthTestEnable = VK_FALSE;
+        blendAttachment.blendEnable = VK_TRUE;
+        blendAttachment.srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
+        blendAttachment.dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+        blendAttachment.colorBlendOp = VK_BLEND_OP_ADD;
+        blendAttachment.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+        blendAttachment.dstAlphaBlendFactor = VK_BLEND_FACTOR_ZERO;
+        blendAttachment.alphaBlendOp = VK_BLEND_OP_ADD;
         const auto gridResult = vkCreateGraphicsPipelines(device_, VK_NULL_HANDLE, 1,
             &pipelineInfo, nullptr, &gridPipeline_);
         if (gridResult != VK_SUCCESS)
@@ -970,6 +1168,7 @@ namespace scene_editor
     void VulkanRenderer::ReleaseTarget()
     {
         ReleaseRayScene();
+        DropIbl();
         ReleaseBuffer(shaderTable_);
         ReleasePipeline();
         ReleaseCapture(shadowCapture_);
@@ -1018,8 +1217,11 @@ namespace scene_editor
     void VulkanRenderer::Render(const Scene& scene, const Camera& camera)
     {
         if (!framebuffer_) { return; }
+        std::string error;
+        if (!LoadIbl(scene.GetEnvironment(), error)) { return; }
         if (path_ == VulkanPath::Raster)
         {
+            WriteRasterSets();
             RenderRaster(scene, camera);
             return;
         }
@@ -1121,6 +1323,7 @@ namespace scene_editor
         const glm::vec3 forward = glm::normalize(camera.Target() - camera.Position());
         const glm::vec3 right = glm::normalize(glm::cross(forward, camera.Up()));
         const glm::vec3 up = glm::normalize(glm::cross(right, forward));
+        const auto& environment = scene.GetEnvironment();
         const RayConstants constants{
             glm::ivec4(width_, height_, static_cast<int>(objects.size()), 0),
             glm::vec4(camera.Position(), 1.0f),
@@ -1130,13 +1333,23 @@ namespace scene_editor
             glm::vec4(halfView * std::min(1.0f, aspect), halfView / std::max(1.0f, aspect), 0.0f, 0.0f),
             glm::vec4(scene.Light().Position(), 1.0f),
             glm::vec4(scene.Light().Intensity(), 1.0f),
-            glm::vec4(kCornflowerBlue[0], kCornflowerBlue[1], kCornflowerBlue[2], 1.0f)
+            glm::vec4(kCornflowerBlue[0], kCornflowerBlue[1], kCornflowerBlue[2], 1.0f),
+            glm::vec4(environment.Enabled() ? 1.0f : 0.0f,
+                environment.Background() ? 1.0f : 0.0f,
+                environment.Intensity(), environment.Exposure()),
+            glm::vec4(environment.Rotation(), 0.0f, 0.0f, 0.0f)
         };
         std::memcpy(rayConstants_.mapped, &constants, sizeof(constants));
         const VkDescriptorImageInfo outputInfo{VK_NULL_HANDLE, colorView_, VK_IMAGE_LAYOUT_GENERAL};
         const VkDescriptorBufferInfo objectInfo{rayObjects_.handle, 0, rayObjects_.size};
         const VkDescriptorBufferInfo triangleInfo{rayTriangles_.handle, 0, rayTriangles_.size};
         const VkDescriptorBufferInfo constantsInfo{rayConstants_.handle, 0, sizeof(RayConstants)};
+        const VkDescriptorImageInfo iblInfos[] = {
+            {iblSampler_, iblTextures_[0].view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
+            {iblSampler_, iblTextures_[1].view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
+            {iblSampler_, iblTextures_[2].view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
+            {iblSampler_, iblTextures_[3].view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}
+        };
         const VkWriteDescriptorSet writes[] = {
             {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, computeDescriptorSet_, 0, 0, 1,
                 VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, &outputInfo, nullptr, nullptr},
@@ -1145,7 +1358,15 @@ namespace scene_editor
             {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, computeDescriptorSet_, 2, 0, 1,
                 VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, nullptr, &triangleInfo, nullptr},
             {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, computeDescriptorSet_, 3, 0, 1,
-                VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, nullptr, &constantsInfo, nullptr}
+                VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, nullptr, &constantsInfo, nullptr},
+            {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, computeDescriptorSet_, 5, 0, 1,
+                VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &iblInfos[0], nullptr, nullptr},
+            {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, computeDescriptorSet_, 6, 0, 1,
+                VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &iblInfos[1], nullptr, nullptr},
+            {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, computeDescriptorSet_, 7, 0, 1,
+                VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &iblInfos[2], nullptr, nullptr},
+            {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, computeDescriptorSet_, 8, 0, 1,
+                VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &iblInfos[3], nullptr, nullptr}
         };
         vkUpdateDescriptorSets(device_, static_cast<uint32_t>(std::size(writes)), writes, 0, nullptr);
         if (path_ == VulkanPath::RayTracing)

@@ -28,7 +28,17 @@ void main()
         Hit hit;
         if (!findHit(path.origin, path.direction, 1e30, hit))
         {
-            color += path.throughput * sceneData.backgroundColor.xyz;
+            vec3 background = sceneData.backgroundColor.xyz;
+            if (sceneData.iblData.x > 0.5 && sceneData.iblData.y > 0.5)
+            {
+                float c = cos(sceneData.iblRotation.x);
+                float s = sin(sceneData.iblRotation.x);
+                vec3 rotated = vec3(c * path.direction.x - s * path.direction.z,
+                    path.direction.y, s * path.direction.x + c * path.direction.z);
+                background = texture(iblSky, rotated).rgb * sceneData.iblData.z
+                    * exp2(sceneData.iblData.w);
+            }
+            color += path.throughput * background;
             continue;
         }
 
@@ -84,6 +94,8 @@ void main()
             }
         }
     }
-    color = pow(clamp(color, 0.0, 1.0), vec3(1.0 / kGamma));
+    color = sceneData.iblData.x > 0.5
+        ? pow(color / (vec3(1.0) + color), vec3(1.0 / kGamma))
+        : pow(clamp(color, 0.0, 1.0), vec3(1.0 / kGamma));
     imageStore(uOutput, pixel, vec4(color, 1.0));
 }

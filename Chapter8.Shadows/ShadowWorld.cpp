@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <glm/geometric.hpp>
 
 namespace raytracer
 {
@@ -9,6 +10,12 @@ namespace
 {
 constexpr Color black(0, 0, 0);
 constexpr Color cornflowerBlue(100.0 / 255.0, 149.0 / 255.0, 237.0 / 255.0);
+
+Color toneMap(const Color& color)
+{
+    return {color.red() / (1.0 + color.red()), color.green() / (1.0 + color.green()),
+        color.blue() / (1.0 + color.blue())};
+}
 }
 
 ShadowWorld::ShadowWorld(const World& world)
@@ -61,16 +68,51 @@ bool ShadowWorld::isShadowed(const Tuple& point) const
 
 Color ShadowWorld::shadeHit(const HitComputations& computations, int remaining) const
 {
-    if (!light())
+    Color surface = black;
+    if (light())
     {
-        return black;
+        surface = lightingWithVisibility(computations.object().material(), *light(),
+            computations.point(), computations.eye(), computations.normal(),
+            lightVisibility(computations.overPoint()), &computations.object());
     }
-
-    const Color surface = lightingWithVisibility(computations.object().material(), *light(),
-                                                computations.point(), computations.eye(),
-                                                computations.normal(),
-                                                lightVisibility(computations.overPoint()),
-                                                &computations.object());
+    if (environment_ && environmentSettings_.Enabled())
+    {
+        const Material& material = computations.object().material();
+        const auto rotate = [&](const Tuple& direction)
+        {
+            const double angle = environmentSettings_.Rotation();
+            const double cosine = std::cos(angle);
+            const double sine = std::sin(angle);
+            return vector(cosine * direction.x() - sine * direction.z(), direction.y(),
+                sine * direction.x() + cosine * direction.z());
+        };
+        const Tuple normal = computations.normal();
+        const Tuple eye = computations.eye();
+        const Tuple reflectedDirection = rotate(reflect(-eye, normal));
+        const float roughness = static_cast<float>(material.pbrEnabled()
+            ? std::clamp(material.roughness(), 0.04, 1.0) : 0.5);
+        const float metallic = static_cast<float>(material.pbrEnabled()
+            ? std::clamp(material.metallic(), 0.0, 1.0) : 0.0);
+        const Color base = material.colorAt(computations.object(), computations.point());
+        const glm::vec3 f0 = glm::mix(glm::vec3(0.04f),
+            glm::vec3(static_cast<float>(base.red()), static_cast<float>(base.green()),
+                static_cast<float>(base.blue())), metallic);
+        const float nDotV = static_cast<float>(std::clamp(dot(normal, eye), 0.0, 1.0));
+        // 与 GPU 路径共用漫反射、粗糙镜面和 BRDF 积分贴图。
+        const auto brdf = environment_->SampleBrdf(nDotV, roughness);
+        const auto diffuse = environment_->Sample(1,
+            glm::vec3(rotate(normal).x(), rotate(normal).y(), rotate(normal).z()))
+            * (1.0f - metallic);
+        const auto specular = environment_->Sample(2,
+            glm::vec3(reflectedDirection.x(), reflectedDirection.y(), reflectedDirection.z()),
+            roughness * 8.0f) * (f0 * brdf.x + brdf.y);
+        const float intensity = environmentSettings_.Intensity()
+            * std::exp2(environmentSettings_.Exposure());
+        const Color ibl((diffuse.x * base.red() + specular.x) * intensity,
+            (diffuse.y * base.green() + specular.y) * intensity,
+            (diffuse.z * base.blue() + specular.z) * intensity);
+        surface = surface + ibl;
+    }
     const Color reflected = reflectedColor(computations, remaining);
     const Color refracted = refractedColor(computations, remaining);
     const Material& material = computations.object().material();
@@ -94,6 +136,20 @@ Color ShadowWorld::colorAt(const Ray& ray, int remaining) const
 
     if (!selected)
     {
+        if (environment_ && environmentSettings_.Enabled() && environmentSettings_.Background())
+        {
+            const double angle = environmentSettings_.Rotation();
+            const double cosine = std::cos(angle);
+            const double sine = std::sin(angle);
+            const auto direction = vector(cosine * ray.direction().x() - sine * ray.direction().z(),
+                ray.direction().y(), sine * ray.direction().x() + cosine * ray.direction().z());
+            const auto sampled = environment_->Sample(0,
+                glm::vec3(direction.x(), direction.y(), direction.z()));
+            const float scale = environmentSettings_.Intensity()
+                * std::exp2(environmentSettings_.Exposure());
+            // 环境贴图保持线性 HDR，先压缩亮度再交给 PPM 伽马校正。
+            return toneMap(Color(sampled.x * scale, sampled.y * scale, sampled.z * scale));
+        }
         return cornflowerBlue;
     }
 
@@ -102,7 +158,8 @@ Color ShadowWorld::colorAt(const Ray& ray, int remaining) const
         if (intersections[index].t() == selected->t()
             && &intersections[index].object() == &selected->object())
         {
-            return shadeHit(HitComputations(intersections, index, ray), remaining);
+            const Color color = shadeHit(HitComputations(intersections, index, ray), remaining);
+            return environment_ && environmentSettings_.Enabled() ? toneMap(color) : color;
         }
     }
 

@@ -7,6 +7,7 @@
 #include <catch_amalgamated.hpp>
 #include <filesystem>
 #include <fstream>
+#include <chrono>
 
 using namespace raytracer;
 
@@ -14,6 +15,38 @@ namespace
 {
 constexpr Color black(0, 0, 0);
 constexpr Color white(1, 1, 1);
+}
+
+SCENARIO("The CPU renderer samples the scene HDRI background")
+{
+    const auto root = std::filesystem::absolute(__FILE__).parent_path().parent_path();
+    const auto environment = root / "SceneEditor" / "Assets" / "Environments"
+        / "meadow_2_2k.exr";
+    const auto ticks = std::chrono::steady_clock::now().time_since_epoch().count();
+    const auto path = std::filesystem::temp_directory_path()
+        / ("ray-ibl-" + std::to_string(ticks) + ".yaml");
+    {
+        std::ofstream output(path);
+        REQUIRE(output.good());
+        output << "camera:\n"
+            << "  horizontal_size: 1\n"
+            << "  vertical_size: 1\n"
+            << "  field_of_view: 1\n"
+            << "  from: [0, 0, 0]\n"
+            << "  to: [0, 0, -1]\n"
+            << "  up: [0, 1, 0]\n"
+            << "environment:\n"
+            << "  enabled: true\n"
+            << "  background: true\n"
+            << "  file: '" << environment.generic_string() << "'\n"
+            << "objects:\n";
+    }
+
+    const auto scene = loadScene(path, true);
+    std::filesystem::remove(path);
+
+    CHECK(scene.world.colorAt(Ray(point(0, 0, 0), vector(0, 1, 0))) != Color(
+        100.0 / 255.0, 149.0 / 255.0, 237.0 / 255.0));
 }
 
 SCENARIO("The Chapter 11 loader keeps reflective materials")

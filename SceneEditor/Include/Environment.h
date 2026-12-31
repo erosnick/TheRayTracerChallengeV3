@@ -7,6 +7,11 @@
 #include <glm/glm.hpp>
 #include <glm/vec4.hpp>
 
+namespace raytracer
+{
+    class ShadowWorld;
+}
+
 namespace scene_editor
 {
     inline constexpr char kDefaultHdri[] = "Assets/Environments/studio_wizja_02_4k.exr";
@@ -67,6 +72,8 @@ namespace scene_editor
         glm::vec3 Sample(int index, const glm::vec3& direction, float lod = 0.0f) const;
 
     private:
+        friend class raytracer::ShadowWorld;
+        glm::vec2 SampleBrdf(float normalDotView, float roughness) const;
         bool Build(const std::string& path, std::string& error);
         std::array<IblMap, kIblTextures> maps_;
     };

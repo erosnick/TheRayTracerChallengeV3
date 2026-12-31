@@ -14,5 +14,5 @@ struct LoadedScene
     ShadowWorld world;
 };
 
-LoadedScene loadScene(const std::filesystem::path& path);
+LoadedScene loadScene(const std::filesystem::path& path, bool withIbl = false);
 }

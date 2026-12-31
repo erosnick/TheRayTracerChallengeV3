@@ -1876,3 +1876,15 @@ Release 全解决方案复建通过。四 GPU 与 CPU 出图已目视复核，�
 **未完成**　尚未用无物体 Meadow 场景完成 GUI 验收。Vulkan 与 Chapter11 CPU 的 IBL/HDRI 接入仍待完成。
 
 **空场景回归**　Smoke test 现在允许 Raster 空场景跳过无意义的中心拾取断言。Release x64 重建通过。OpenGL Raster 与 GLSL Compute 在同一 Meadow 空场景输出完整草地 HDRI，网格仅覆盖网格线区域。对比图见 E:/Temp/User/ibl-meadow/empty-compare.png。
+
+#### 85.3 · 2026-12-31 · Vulkan 与 CPU IBL 验收
+
+> 继续完成未完成的任务
+
+**Vulkan**　接入环境贴图上传、Raster 背景与环境光照、Compute 和 KHR RT miss 背景及表面 IBL。修正 Raster 网格只覆盖线条的混合方式，并扩展背景回归。
+
+**CPU**　Chapter11 通过 `loadScene(path, true)` 读取 YAML 环境字段，采样 HDRI 背景、漫反射、粗糙镜面和 BRDF LUT。HDR 结果先进行色调映射，再由 PPM 输出伽马校正。Chapter9 默认不加载 IBL。
+
+**验证**　全解决方案 Release x64 构建通过。Chapter9 测试 11 例、60 断言通过。Chapter11 测试 24 例、64 断言通过，其中新增 Meadow CPU 背景测试。Vulkan Raster、Compute、KHR RT 回归通过。七条 GPU 路径与 CPU 的离屏 PPM 对比图见 `E:/Temp/User/ibl-meadow/all-paths-cpu.png`。图像由渲染输出合成，不是编辑器窗口截图。
+
+**遗留**　任务 2 代码尚未提交推送。任务 3 Runtime 分支尚未创建，需在任务 2 提交后按既定顺序派生。

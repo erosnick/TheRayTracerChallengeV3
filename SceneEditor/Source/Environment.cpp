@@ -186,6 +186,25 @@ namespace scene_editor
             glm::mix(read(x0, y1), read(x1, y1), x - std::floor(x)), y - std::floor(y));
     }
 
+    glm::vec2 IblData::SampleBrdf(float normalDotView, float roughness) const
+    {
+        const auto& map = maps_[3];
+        const int size = map.Size();
+        const float x = std::clamp(normalDotView, 0.0f, 1.0f) * size - 0.5f;
+        const float y = std::clamp(roughness, 0.0f, 1.0f) * size - 0.5f;
+        const int x0 = std::clamp(static_cast<int>(std::floor(x)), 0, size - 1);
+        const int y0 = std::clamp(static_cast<int>(std::floor(y)), 0, size - 1);
+        const int x1 = std::min(x0 + 1, size - 1);
+        const int y1 = std::min(y0 + 1, size - 1);
+        const auto& pixels = map.Pixels();
+        const auto read = [&](int px, int py)
+        {
+            return glm::vec2(pixels[std::size_t(py) * size + px]);
+        };
+        return glm::mix(glm::mix(read(x0, y0), read(x1, y0), x - std::floor(x)),
+            glm::mix(read(x0, y1), read(x1, y1), x - std::floor(x)), y - std::floor(y));
+    }
+
     std::shared_ptr<const IblData> IblData::Load(const std::string& path, std::string& error)
     {
         static std::mutex mutex;

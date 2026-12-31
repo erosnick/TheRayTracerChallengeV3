@@ -262,7 +262,11 @@ namespace scene_editor
                 {colorSampler_, index == 0 ? planeCapture_.view : fallbackPlane_.view,
                     VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
                 {colorSampler_, index == 0 ? cubeCapture_.view : fallbackCube_.view,
-                    VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}
+                    VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
+                {iblSampler_, iblTextures_[0].view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
+                {iblSampler_, iblTextures_[1].view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
+                {iblSampler_, iblTextures_[2].view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
+                {iblSampler_, iblTextures_[3].view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}
             };
             VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
             write.dstSet = sets[index];
@@ -270,13 +274,24 @@ namespace scene_editor
             write.descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC;
             write.pBufferInfo = &buffer;
             vkUpdateDescriptorSets(device_, 1, &write, 0, nullptr);
-            for (uint32_t binding = 1; binding <= std::size(images); ++binding)
+            for (uint32_t binding = 1; binding <= 3; ++binding)
             {
                 write.dstBinding = binding;
                 write.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
                 write.pBufferInfo = nullptr;
                 write.pImageInfo = &images[binding - 1];
                 vkUpdateDescriptorSets(device_, 1, &write, 0, nullptr);
+            }
+            if (iblSampler_)
+            {
+                for (uint32_t binding = 4; binding <= 7; ++binding)
+                {
+                    write.dstBinding = binding;
+                    write.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+                    write.pBufferInfo = nullptr;
+                    write.pImageInfo = &images[binding - 1];
+                    vkUpdateDescriptorSets(device_, 1, &write, 0, nullptr);
+                }
             }
         }
     }
@@ -441,6 +456,7 @@ namespace scene_editor
             vkCmdSetScissor(commandBuffer_, 0, 1, &scissor);
             Uniforms base{};
             base.viewProjection = viewProjection;
+            base.inverseViewProjection = glm::inverse(viewProjection);
             base.reflectionProjection = reflectionProjection;
             base.lightPosition = glm::vec4(scene.Light().Position(), 1);
             base.intensity = glm::vec4(scene.Light().Intensity(), 1);
@@ -449,6 +465,19 @@ namespace scene_editor
             base.clipPlane = clipPlane;
             base.shadow = glm::vec4(kShadowNear, shadowFar, 2.0f / kShadowSize,
                 scene.Light().RasterShadows() ? 1 : 0);
+            const auto& environment = scene.GetEnvironment();
+            base.iblData = glm::vec4(environment.Enabled() ? 1.0f : 0.0f,
+                environment.Background() ? 1.0f : 0.0f,
+                environment.Intensity(), environment.Exposure());
+            base.iblRotation = glm::vec4(environment.Rotation(), 0, 0, 0);
+            if (pass != RasterPass::Shadow && environment.Enabled() && environment.Background())
+            {
+                auto sky = base;
+                sky.flags.y = 1.0f;
+                vkCmdBindPipeline(commandBuffer_, VK_PIPELINE_BIND_POINT_GRAPHICS, gridPipeline_);
+                bind(sky, pass == RasterPass::Capture ? captureSet_ : descriptorSet_);
+                vkCmdDraw(commandBuffer_, 3, 1, 0, 0);
+            }
             if (pass == RasterPass::Main)
             {
                 auto grid = base;

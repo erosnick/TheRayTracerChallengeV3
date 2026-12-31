@@ -31,6 +31,10 @@ layout(set = 0, std430, binding = 2) readonly buffer SceneTriangles
 {
     TriangleData triangles[];
 };
+layout(set = 0, binding = 5) uniform samplerCube iblSky;
+layout(set = 0, binding = 6) uniform samplerCube iblDiffuse;
+layout(set = 0, binding = 7) uniform samplerCube iblSpecular;
+layout(set = 0, binding = 8) uniform sampler2D iblBrdf;
 
 layout(set = 0, binding = 3, std140) uniform SceneData
 {
@@ -43,6 +47,8 @@ layout(set = 0, binding = 3, std140) uniform SceneData
     vec4 lightPosition;
     vec4 lightIntensity;
     vec4 backgroundColor;
+    vec4 iblData;
+    vec4 iblRotation;
 } sceneData;
 const int kSphere = 0;
 const int kPlane = 1;

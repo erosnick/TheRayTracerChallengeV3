@@ -5,6 +5,10 @@
 layout(set = 0, binding = 1) uniform samplerCube shadowMap;
 layout(set = 0, binding = 2) uniform sampler2D planeReflection;
 layout(set = 0, binding = 3) uniform samplerCube sphereReflection;
+layout(set = 0, binding = 4) uniform samplerCube iblSky;
+layout(set = 0, binding = 5) uniform samplerCube iblDiffuse;
+layout(set = 0, binding = 6) uniform samplerCube iblSpecular;
+layout(set = 0, binding = 7) uniform sampler2D iblBrdf;
 
 const float kShadowPass = 1.0;
 const float kCapturePass = 2.0;
@@ -17,6 +21,14 @@ layout(location = 1) in vec3 vWorldNormal;
 layout(location = 0) out vec4 outColor;
 
 const float kGridMarker = -1.0;
+
+vec3 rotateEnvironment(vec3 direction)
+{
+    float c = cos(drawData.iblRotation.x);
+    float s = sin(drawData.iblRotation.x);
+    return vec3(c * direction.x - s * direction.z, direction.y,
+        s * direction.x + c * direction.z);
+}
 
 #include "Perlin.glsl"
 
@@ -89,18 +101,35 @@ vec3 pbrColor(vec3 baseColor, vec3 normal, vec3 eye, vec3 light, float visibilit
     return (diffuse + specular) * normalDotLight * visibility + baseColor * drawData.material.x;
 }
 
-vec3 gridColor()
+vec3 environmentColor(vec3 baseColor, vec3 normal, vec3 eye, float metallic, float roughness)
+{
+    const float scale = drawData.iblData.z * exp2(drawData.iblData.w);
+    const vec3 f0 = mix(vec3(0.04), baseColor, metallic);
+    const float nv = max(dot(normal, eye), 0.0);
+    const vec2 brdf = texture(iblBrdf, vec2(nv, roughness)).rg;
+    const vec3 diffuse = texture(iblDiffuse, rotateEnvironment(normal)).rgb
+        * baseColor * (1.0 - metallic);
+    const vec3 reflection = rotateEnvironment(reflect(-eye, normal));
+    const vec3 specular = textureLod(iblSpecular, reflection, roughness * 8.0).rgb
+        * (f0 * brdf.x + brdf.y);
+    return (diffuse + specular) * scale;
+}
+
+vec4 gridColor()
 {
     vec2 point = vWorldPosition.xz;
     vec2 pixel = max(fwidth(point), vec2(0.0001));
     vec2 edge = abs(fract(point + 0.5) - 0.5) / pixel;
     float line = 1.0 - smoothstep(0.0, 1.0, min(edge.x, edge.y));
-    float axis = max(1.0 - smoothstep(0.0, 1.4, abs(point.x) / pixel.x),
-        1.0 - smoothstep(0.0, 1.4, abs(point.y) / pixel.y));
+    float axisX = 1.0 - smoothstep(0.0, 1.4, abs(point.x) / pixel.x);
+    float axisZ = 1.0 - smoothstep(0.0, 1.4, abs(point.y) / pixel.y);
+    float axis = max(axisX, axisZ);
     line *= 1.0 - axis;
     vec3 grid = vec3(0.24, 0.29, 0.35) * line;
+    grid = mix(grid, vec3(0.65, 0.26, 0.24), axisZ);
+    grid = mix(grid, vec3(0.23, 0.43, 0.78), axisX);
     float fade = 1.0 - smoothstep(4.0, 28.0, distance(drawData.eye.xyz, vWorldPosition));
-    return mix(drawData.color.rgb, grid, line * fade * 0.58);
+    return vec4(grid, max(line * 0.58, axis) * fade);
 }
 
 // 阴影六面图存储径向距离的 IEEE float 位，RGBA8 仅作为无损容器。
@@ -229,6 +258,14 @@ float shadowVisibility(vec3 point, vec3 normal)
 
 void main()
 {
+    if (drawData.flags.y > 0.5)
+    {
+        vec3 color = texture(iblSky, rotateEnvironment(normalize(vWorldPosition))).rgb
+            * drawData.iblData.z * exp2(drawData.iblData.w);
+        color = pow(color / (vec3(1.0) + color), vec3(1.0 / kGamma));
+        outColor = vec4(color, 1.0);
+        return;
+    }
     if (drawData.flags.w > 0.5 && dot(drawData.clipPlane, vec4(vWorldPosition, 1.0)) < -kClipEpsilon)
     {
         discard;
@@ -242,7 +279,7 @@ void main()
     }
     if (drawData.material.x == kGridMarker)
     {
-        outColor = vec4(gridColor(), 1.0);
+        outColor = gridColor();
         return;
     }
     vec3 eye = normalize(drawData.eye.xyz - vWorldPosition);
@@ -256,6 +293,12 @@ void main()
     vec3 color = drawData.pbr.x > 0.5
         ? pbrColor(baseColor, normal, eye, light, visibility)
         : baseColor * (drawData.material.x + drawData.material.y * diffuse * visibility);
+    if (drawData.iblData.x > 0.5)
+    {
+        float metallic = drawData.pbr.x > 0.5 ? drawData.pbr.y : 0.0;
+        float roughness = drawData.pbr.x > 0.5 ? drawData.pbr.z : 0.5;
+        color += environmentColor(baseColor, normal, eye, metallic, roughness);
+    }
     if (drawData.pbr.x <= 0.5 && diffuse > 0.0)
     {
         color += vec3(drawData.material.z * pow(specular, max(drawData.material.w, 0.001))) * visibility;
@@ -278,7 +321,9 @@ void main()
     // 捕获通道保留线性颜色，主视图在合成反射之后只做一次 gamma。
     if (drawData.flags.z != kCapturePass)
     {
-        color = pow(clamp(color, 0.0, 1.0), vec3(1.0 / kGamma));
+        color = drawData.iblData.x > 0.5
+            ? pow(color / (vec3(1.0) + color), vec3(1.0 / kGamma))
+            : pow(clamp(color, 0.0, 1.0), vec3(1.0 / kGamma));
     }
     if (drawData.flags.x > 0.5)
     {

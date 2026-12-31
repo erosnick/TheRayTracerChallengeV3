@@ -13,6 +13,7 @@
 #include <vulkan/vulkan.h>
 
 #include "Rhi.h"
+#include "Environment.h"
 
 namespace scene_editor
 {
@@ -57,6 +58,7 @@ namespace scene_editor
         struct Uniforms
         {
             glm::mat4 viewProjection;
+            glm::mat4 inverseViewProjection;
             glm::mat4 model;
             glm::mat4 inverseModel;
             glm::mat4 inversePattern;
@@ -76,6 +78,8 @@ namespace scene_editor
             glm::vec4 clipPlane;
             glm::vec4 optical;
             glm::vec4 shadow;
+            glm::vec4 iblData;
+            glm::vec4 iblRotation;
         };
 
         struct Capture
@@ -139,6 +143,15 @@ namespace scene_editor
             glm::vec4 lightPosition;
             glm::vec4 intensity;
             glm::vec4 background;
+            glm::vec4 iblData;
+            glm::vec4 iblRotation;
+        };
+
+        struct IblTexture
+        {
+            VkImage image = VK_NULL_HANDLE;
+            VkDeviceMemory memory = VK_NULL_HANDLE;
+            VkImageView view = VK_NULL_HANDLE;
         };
 
         bool CreateDevice(std::string& error);
@@ -152,6 +165,10 @@ namespace scene_editor
         void RenderRaster(const Scene& scene, const Camera& camera);
         void DrawMesh(const SceneObject* object);
         bool CreateComputePipeline(std::string& error);
+        bool LoadIbl(const Environment& environment, std::string& error);
+        bool MakeIblMap(const IblData& data, int index, IblTexture& texture,
+            std::string& error);
+        void DropIbl();
         bool CreateRayPipeline(std::string& error);
         bool BuildRayScene(const Scene& scene, std::string& error);
         bool BuildAcceleration(VkAccelerationStructureTypeKHR type,
@@ -196,6 +213,10 @@ namespace scene_editor
         VkDescriptorSet captureSet_ = VK_NULL_HANDLE;
         VkSampler colorSampler_ = VK_NULL_HANDLE;
         VkSampler shadowSampler_ = VK_NULL_HANDLE;
+        VkSampler iblSampler_ = VK_NULL_HANDLE;
+        std::array<IblTexture, kIblTextures> iblTextures_{};
+        std::shared_ptr<const IblData> iblData_;
+        std::string iblPath_;
         Capture shadowCapture_;
         Capture planeCapture_;
         Capture cubeCapture_;

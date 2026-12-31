@@ -126,7 +126,7 @@ int main(int argc, char* argv[])
 		scenePath = "Chapter7.MakingAScene/scene.yaml";
 	}
 
-	LoadedScene scene = loadScene(scenePath);
+	LoadedScene scene = loadScene(scenePath, true);
 	render(*scene.camera, scene.world, multithreaded);
 	return 0;
 }

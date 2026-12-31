@@ -133,6 +133,22 @@ vec3 shade(Hit hit, vec3 rayDirection)
         }
     }
 
+    if (sceneData.iblData.x > 0.5)
+    {
+        const float metallic = object.pbr.x > 0.5 ? clamp(object.pbr.y, 0.0, 1.0) : 0.0;
+        const float roughness = clamp(object.pbr.x > 0.5 ? object.pbr.z : 0.5, 0.04, 1.0);
+        const vec3 eye = -rayDirection;
+        const vec3 f0 = mix(vec3(0.04), baseColor, metallic);
+        const float nv = max(dot(hit.normal, eye), 0.0);
+        const vec3 reflection = reflect(-eye, hit.normal);
+        const vec2 brdf = texture(iblBrdf,
+            vec2(nv, roughness)).rg;
+        const vec3 diffuse = texture(iblDiffuse, hit.normal).rgb
+            * baseColor * (1.0 - metallic);
+        const vec3 specular = textureLod(iblSpecular, reflection, roughness * 8.0).rgb
+            * (f0 * brdf.x + brdf.y);
+        color += (diffuse + specular) * sceneData.iblData.z * exp2(sceneData.iblData.w);
+    }
     return color;
 }
 

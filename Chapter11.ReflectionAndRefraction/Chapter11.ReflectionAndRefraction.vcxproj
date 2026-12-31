@@ -102,7 +102,7 @@
   </PropertyGroup>
   <ItemDefinitionGroup>
     <ClCompile>
-      <AdditionalIncludeDirectories>$(Catch2Dir)\extras;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>$(Catch2Dir)\extras;$(MSBuildProjectDirectory)\..\SceneEditor\Include;$(MSBuildProjectDirectory)\..\ThirdParty\glm;$(MSBuildProjectDirectory)\..\ThirdParty\tinyexr;$(MSBuildProjectDirectory)\..\ThirdParty\tinyexr\deps\miniz;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions>
     </ClCompile>
   </ItemDefinitionGroup>
@@ -216,6 +216,8 @@
     <ClCompile Include="..\Chapter7.MakingAScene\Camera.cpp" />
     <ClCompile Include="..\Chapter7.MakingAScene\World.cpp" />
     <ClCompile Include="..\Chapter8.Shadows\ShadowWorld.cpp" />
+    <ClCompile Include="..\SceneEditor\Source\Environment.cpp" />
+    <ClCompile Include="..\ThirdParty\tinyexr\deps\miniz\miniz.c" />
     <ClCompile Include="..\Chapter9.Planes\SceneLoader.cpp" />
     <ClCompile Include="..\Chapter10.Patterns\Patterns.cpp" />
     <ClCompile Include="../ModelImport/Gltf.cpp" />
