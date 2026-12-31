@@ -1,0 +1,272 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup Label="ProjectConfigurations">
+    <ProjectConfiguration Include="Debug|Win32">
+      <Configuration>Debug</Configuration>
+      <Platform>Win32</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="Release|Win32">
+      <Configuration>Release</Configuration>
+      <Platform>Win32</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="Debug|x64">
+      <Configuration>Debug</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="Release|x64">
+      <Configuration>Release</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+  </ItemGroup>
+  <PropertyGroup Label="Globals">
+    <VCProjectVersion>18.0</VCProjectVersion>
+    <Keyword>Win32Proj</Keyword>
+    <ProjectGuid>{41cfe124-b7f1-4ad8-bfbb-5d5efcaf4a2d}</ProjectGuid>
+    <RootNamespace>SceneRuntime</RootNamespace>
+    <WindowsTargetPlatformVersion>10.0</WindowsTargetPlatformVersion>
+    <ProjectName>SceneRuntime</ProjectName>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'" Label="Configuration">
+    <ConfigurationType>Application</ConfigurationType>
+    <UseDebugLibraries>true</UseDebugLibraries>
+    <PlatformToolset>v145</PlatformToolset>
+    <CharacterSet>Unicode</CharacterSet>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|Win32'" Label="Configuration">
+    <ConfigurationType>Application</ConfigurationType>
+    <UseDebugLibraries>false</UseDebugLibraries>
+    <PlatformToolset>v145</PlatformToolset>
+    <WholeProgramOptimization>true</WholeProgramOptimization>
+    <CharacterSet>Unicode</CharacterSet>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'" Label="Configuration">
+    <ConfigurationType>Application</ConfigurationType>
+    <UseDebugLibraries>true</UseDebugLibraries>
+    <PlatformToolset>v145</PlatformToolset>
+    <CharacterSet>Unicode</CharacterSet>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'" Label="Configuration">
+    <ConfigurationType>Application</ConfigurationType>
+    <UseDebugLibraries>false</UseDebugLibraries>
+    <PlatformToolset>v145</PlatformToolset>
+    <WholeProgramOptimization>true</WholeProgramOptimization>
+    <CharacterSet>Unicode</CharacterSet>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
+  <ImportGroup Label="ExtensionSettings" />
+  <ImportGroup Label="Shared" />
+  <ImportGroup Label="PropertySheets" />
+  <PropertyGroup Label="UserMacros" />
+  <PropertyGroup>
+    <OutDir>$(ProjectDir)Runtime\$(Platform)\$(Configuration)\</OutDir>
+    <IntDir>$(ProjectDir)Runtime\obj\$(Platform)\$(Configuration)\</IntDir>
+  </PropertyGroup>
+  <ItemDefinitionGroup>
+    <PreBuildEvent>
+      <Command>if not exist "$(OutDir)Shaders\Vulkan" mkdir "$(OutDir)Shaders\Vulkan"
+"$(VULKAN_SDK)\Bin\glslangValidator.exe" -V --target-env vulkan1.2 "$(ProjectDir)Shaders\Vulkan\Raster.vert" -o "$(OutDir)Shaders\Vulkan\Raster.vert.spv"
+if errorlevel 1 exit /b 1
+"$(VULKAN_SDK)\Bin\glslangValidator.exe" -V --target-env vulkan1.2 "$(ProjectDir)Shaders\Vulkan\Raster.frag" -o "$(OutDir)Shaders\Vulkan\Raster.frag.spv"
+if errorlevel 1 exit /b 1
+"$(VULKAN_SDK)\Bin\glslangValidator.exe" -V --target-env vulkan1.2 "$(ProjectDir)Shaders\Vulkan\RayTrace.comp" -o "$(OutDir)Shaders\Vulkan\RayTrace.comp.spv"
+if errorlevel 1 exit /b 1
+"$(VULKAN_SDK)\Bin\glslangValidator.exe" -V --target-env vulkan1.2 "$(ProjectDir)Shaders\Vulkan\RayTrace.rgen" -o "$(OutDir)Shaders\Vulkan\RayTrace.rgen.spv"
+if errorlevel 1 exit /b 1
+"$(VULKAN_SDK)\Bin\glslangValidator.exe" -V --target-env vulkan1.2 "$(ProjectDir)Shaders\Vulkan\RayTrace.rmiss" -o "$(OutDir)Shaders\Vulkan\RayTrace.rmiss.spv"
+if errorlevel 1 exit /b 1
+"$(VULKAN_SDK)\Bin\glslangValidator.exe" -V --target-env vulkan1.2 "$(ProjectDir)Shaders\Vulkan\RayTrace.rchit" -o "$(OutDir)Shaders\Vulkan\RayTrace.rchit.spv"
+if errorlevel 1 exit /b 1
+"$(VULKAN_SDK)\Bin\glslangValidator.exe" -V --target-env vulkan1.2 "$(ProjectDir)Shaders\Vulkan\RayTrace.rint" -o "$(OutDir)Shaders\Vulkan\RayTrace.rint.spv"
+if errorlevel 1 exit /b 1</Command>
+    </PreBuildEvent>
+    <ClCompile>
+      <WarningLevel>Level3</WarningLevel>
+      <MultiProcessorCompilation>true</MultiProcessorCompilation>
+      <SDLCheck>true</SDLCheck>
+      <AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions>
+      <AdditionalIncludeDirectories>$(ProjectDir);$(ProjectDir)..\ThirdParty\Generated\glad\include;$(ProjectDir)Include;$(ProjectDir)..\ThirdParty\glfw\include;$(ProjectDir)..\ThirdParty\glfw\src;$(ProjectDir)..\ThirdParty\glm;$(ProjectDir)..\ThirdParty\yaml-cpp\include;$(ProjectDir)..\ThirdParty\yaml-cpp\src;$(ProjectDir)..\ThirdParty\fast_obj;$(ProjectDir)..\ThirdParty\tinyexr;$(ProjectDir)..\ThirdParty\tinyexr\deps\miniz;$(VULKAN_SDK)\Include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <PreprocessorDefinitions>_CRT_SECURE_NO_WARNINGS;_GLFW_WIN32;YAML_CPP_STATIC_DEFINE;UNICODE;_UNICODE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <ConformanceMode>true</ConformanceMode>
+      <LanguageStandard>stdcpp20</LanguageStandard>
+    </ClCompile>
+    <Link>
+      <SubSystem>Console</SubSystem>
+      <GenerateDebugInformation>true</GenerateDebugInformation>
+      <AdditionalLibraryDirectories>$(VULKAN_SDK)\Lib;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
+      <AdditionalDependencies>opengl32.lib;d3d12.lib;dxgi.lib;dxcompiler.lib;vulkan-1.lib;comdlg32.lib;user32.lib;gdi32.lib;shell32.lib;ole32.lib;advapi32.lib;imm32.lib;version.lib;winmm.lib;%(AdditionalDependencies)</AdditionalDependencies>
+    </Link>
+  </ItemDefinitionGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)'=='Release'">
+    <ClCompile>
+      <PreprocessorDefinitions>NDEBUG;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+    <Link>
+      <GenerateDebugInformation>false</GenerateDebugInformation>
+    </Link>
+  </ItemDefinitionGroup>
+  <ItemGroup>
+    <ClCompile Include="RuntimeMain.cpp" />
+    <ClCompile Include="Source/SceneTypes.cpp" />
+    <ClCompile Include="Source/Environment.cpp" />
+    <ClCompile Include="../ThirdParty/tinyexr/deps/miniz/miniz.c" />
+    <ClCompile Include="Source/SceneYaml.cpp" />
+    <ClCompile Include="Source/Renderer.cpp" />
+    <ClCompile Include="Source/ComputeRenderer.cpp" />
+    <ClCompile Include="Source/Rhi.cpp" />
+    <ClCompile Include="Source/Dx12Renderer.cpp" />
+    <ClCompile Include="Source/VulkanRenderer.cpp" />
+    <ClCompile Include="Source/VulkanRayTracing.cpp" />
+    <ClCompile Include="Source/VulkanRaster.cpp" />
+    <ClCompile Include="Source/ShaderFiles.cpp" />
+    <ClCompile Include="Source/ObjLoader.cpp" />
+    <ClCompile Include="../ModelImport/Gltf.cpp" />
+    <ClCompile Include="..\ThirdParty\Generated/glad/src/gl.c" />
+    <ClCompile Include="..\ThirdParty/glfw/src/context.c" />
+    <ClCompile Include="..\ThirdParty/glfw/src/init.c" />
+    <ClCompile Include="..\ThirdParty/glfw/src/input.c" />
+    <ClCompile Include="..\ThirdParty/glfw/src/monitor.c" />
+    <ClCompile Include="..\ThirdParty/glfw/src/platform.c" />
+    <ClCompile Include="..\ThirdParty/glfw/src/vulkan.c" />
+    <ClCompile Include="..\ThirdParty/glfw/src/window.c" />
+    <ClCompile Include="..\ThirdParty/glfw/src/egl_context.c" />
+    <ClCompile Include="..\ThirdParty/glfw/src/osmesa_context.c" />
+    <ClCompile Include="..\ThirdParty/glfw/src/null_init.c" />
+    <ClCompile Include="..\ThirdParty/glfw/src/null_monitor.c" />
+    <ClCompile Include="..\ThirdParty/glfw/src/null_window.c" />
+    <ClCompile Include="..\ThirdParty/glfw/src/null_joystick.c" />
+    <ClCompile Include="..\ThirdParty/glfw/src/win32_time.c" />
+    <ClCompile Include="..\ThirdParty/glfw/src/win32_thread.c" />
+    <ClCompile Include="..\ThirdParty/glfw/src/win32_module.c" />
+    <ClCompile Include="..\ThirdParty/glfw/src/win32_init.c" />
+    <ClCompile Include="..\ThirdParty/glfw/src/win32_joystick.c" />
+    <ClCompile Include="..\ThirdParty/glfw/src/win32_monitor.c" />
+    <ClCompile Include="..\ThirdParty/glfw/src/win32_window.c" />
+    <ClCompile Include="..\ThirdParty/glfw/src/wgl_context.c" />
+    <ClCompile Include="..\ThirdParty/yaml-cpp/src/binary.cpp" />
+    <ClCompile Include="..\ThirdParty/yaml-cpp/src/convert.cpp" />
+    <ClCompile Include="..\ThirdParty/yaml-cpp/src/depthguard.cpp" />
+    <ClCompile Include="..\ThirdParty/yaml-cpp/src/directives.cpp" />
+    <ClCompile Include="..\ThirdParty/yaml-cpp/src/emit.cpp" />
+    <ClCompile Include="..\ThirdParty/yaml-cpp/src/emitfromevents.cpp" />
+    <ClCompile Include="..\ThirdParty/yaml-cpp/src/emitter.cpp" />
+    <ClCompile Include="..\ThirdParty/yaml-cpp/src/emitterstate.cpp" />
+    <ClCompile Include="..\ThirdParty/yaml-cpp/src/emitterutils.cpp" />
+    <ClCompile Include="..\ThirdParty/yaml-cpp/src/exceptions.cpp" />
+    <ClCompile Include="..\ThirdParty/yaml-cpp/src/exp.cpp" />
+    <ClCompile Include="..\ThirdParty/yaml-cpp/src/memory.cpp" />
+    <ClCompile Include="..\ThirdParty/yaml-cpp/src/node.cpp" />
+    <ClCompile Include="..\ThirdParty/yaml-cpp/src/nodebuilder.cpp" />
+    <ClCompile Include="..\ThirdParty/yaml-cpp/src/nodeevents.cpp" />
+    <ClCompile Include="..\ThirdParty/yaml-cpp/src/node_data.cpp" />
+    <ClCompile Include="..\ThirdParty/yaml-cpp/src/null.cpp" />
+    <ClCompile Include="..\ThirdParty/yaml-cpp/src/ostream_wrapper.cpp" />
+    <ClCompile Include="..\ThirdParty/yaml-cpp/src/parse.cpp" />
+    <ClCompile Include="..\ThirdParty/yaml-cpp/src/parser.cpp" />
+    <ClCompile Include="..\ThirdParty/yaml-cpp/src/regex_yaml.cpp" />
+    <ClCompile Include="..\ThirdParty/yaml-cpp/src/scanner.cpp" />
+    <ClCompile Include="..\ThirdParty/yaml-cpp/src/scanscalar.cpp" />
+    <ClCompile Include="..\ThirdParty/yaml-cpp/src/scantag.cpp" />
+    <ClCompile Include="..\ThirdParty/yaml-cpp/src/scantoken.cpp" />
+    <ClCompile Include="..\ThirdParty/yaml-cpp/src/simplekey.cpp" />
+    <ClCompile Include="..\ThirdParty/yaml-cpp/src/singledocparser.cpp" />
+    <ClCompile Include="..\ThirdParty/yaml-cpp/src/stream.cpp" />
+    <ClCompile Include="..\ThirdParty/yaml-cpp/src/tag.cpp" />
+    <ClCompile Include="..\ThirdParty/yaml-cpp/src/contrib/graphbuilder.cpp" />
+    <ClCompile Include="..\ThirdParty/yaml-cpp/src/contrib/graphbuilderadapter.cpp" />
+  </ItemGroup>
+  <ItemGroup>
+    <ClInclude Include="Include/MaterialPresets.h" />
+    <ClInclude Include="Include/SceneTypes.h" />
+    <ClInclude Include="Include/Environment.h" />
+    <ClInclude Include="../ThirdParty/tinyexr/tinyexr.h" />
+    <ClInclude Include="Include/SceneYaml.h" />
+    <ClInclude Include="Include/Renderer.h" />
+    <ClInclude Include="Include/ComputeRenderer.h" />
+    <ClInclude Include="Include/Rhi.h" />
+    <ClInclude Include="Include/Dx12Renderer.h" />
+    <ClInclude Include="Include/VulkanRenderer.h" />
+    <ClInclude Include="Include/ShaderFiles.h" />
+    <ClInclude Include="Include/PointShadows.h" />
+    <ClInclude Include="Include/ObjLoader.h" />
+    <ClInclude Include="../ModelImport/Model.h" />
+    <ClInclude Include="..\ThirdParty\Generated/glad/include/glad/gl.h" />
+    <ClInclude Include="..\ThirdParty\Generated/glad/include/KHR/khrplatform.h" />
+    <ClInclude Include="..\ThirdParty/glfw/include/GLFW/glfw3.h" />
+    <ClInclude Include="..\ThirdParty/glfw/include/GLFW/glfw3native.h" />
+    <ClInclude Include="..\ThirdParty/yaml-cpp/include/yaml-cpp/yaml.h" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="scene.yaml">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+    <None Include="Shaders\OpenGL\Present.vert">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+    <None Include="Shaders\OpenGL\Present.frag">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+    <None Include="Shaders\OpenGL\Shadow.frag">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+    <None Include="Shaders\OpenGL\Raster.vert">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+    <None Include="Shaders\OpenGL\Raster.frag">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+    <None Include="Shaders\OpenGL\RayTrace.comp">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+    <None Include="Shaders\DX12\Raster.hlsl">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+    <None Include="Shaders\DX12\RayTrace.hlsl">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+    <None Include="Shaders\Vulkan\Raster.vert">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+    <None Include="Shaders\Vulkan\Raster.frag">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+    <None Include="Shaders\Vulkan\Perlin.glsl">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+    <None Include="Shaders\Vulkan\RayTrace.comp">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+    <None Include="Shaders\Vulkan\RayScene.glsl">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+    <None Include="Shaders\Vulkan\RayGeometry.glsl">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+    <None Include="Shaders\Vulkan\RayShade.glsl">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+    <None Include="Shaders\Vulkan\RayPath.glsl">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+    <None Include="Shaders\Vulkan\RayTrace.rgen">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+    <None Include="Shaders\Vulkan\RayTrace.rmiss">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+    <None Include="Shaders\Vulkan\RayTrace.rchit">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+    <None Include="Shaders\Vulkan\RayTrace.rint">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+    <None Include="Shaders\Vulkan\RasterData.glsl">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+    <None Include="Assets\Environments\studio_wizja_02_4k.exr">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+  </ItemGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+  <ImportGroup Label="ExtensionTargets" />
+</Project>

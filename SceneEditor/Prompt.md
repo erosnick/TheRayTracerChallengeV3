@@ -1888,3 +1888,17 @@ Release 全解决方案复建通过。四 GPU 与 CPU 出图已目视复核，�
 **验证**　全解决方案 Release x64 构建通过。Chapter9 测试 11 例、60 断言通过。Chapter11 测试 24 例、64 断言通过，其中新增 Meadow CPU 背景测试。Vulkan Raster、Compute、KHR RT 回归通过。七条 GPU 路径与 CPU 的离屏 PPM 对比图见 `E:/Temp/User/ibl-meadow/all-paths-cpu.png`。图像由渲染输出合成，不是编辑器窗口截图。
 
 **遗留**　任务 2 代码尚未提交推送。任务 3 Runtime 分支尚未创建，需在任务 2 提交后按既定顺序派生。
+
+#### 85.4 · 2026-12-31 · 独立 Runtime
+
+> 3.为编辑器提供一个可独立验证场景效果，不需要编辑功能的Runtime程序。
+
+**方案**　从任务 2 的 `feature/ibl-hdri` 提交派生 `feature/runtime`。复用 RHI、场景 YAML 和渲染器，实现独立窗口预览及命令行离屏 PPM 验收。
+
+**实现**　新增 `SceneRuntime` 解决方案项目。支持 OpenGL、DX12 Raster、DXR、Vulkan Raster、Compute 和 KHR RT，可传入场景 YAML、渲染路径与 PPM 输出位置。预览窗口只显示场景，按 Esc 退出。
+
+**验证**　Release x64 构建通过。使用同一 Meadow 验收场景分别运行七条 GPU 路径，均成功输出 640×480 PPM。修复窗口启动时未初始化渲染目标的问题，并在 Runtime 窗口确认 Meadow 画面可见，Esc 可退出。
+
+**验收归档**　从 `E:/Temp/User` 按原目录结构复制 YAML、PNG、PPM 至 `TestArtifacts/User`。当前副本 2364 个文件，约 1.48 GiB，源文件未改动。
+
+**遗留**　Runtime 项目和功能尚未提交推送。
