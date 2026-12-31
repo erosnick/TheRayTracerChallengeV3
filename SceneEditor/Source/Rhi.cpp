@@ -64,8 +64,6 @@ namespace scene_editor
             return "DX12 Raster + GLSL";
         case RenderBackend::Dx12RayTracing:
             return "DX12 Raster + DXR";
-        case RenderBackend::VulkanRaster:
-            return "Vulkan Raster";
         case RenderBackend::VulkanCompute:
             return "Vulkan Raster + Compute";
         case RenderBackend::VulkanRayTracing:
@@ -80,7 +78,7 @@ namespace scene_editor
         {
             return std::make_unique<OpenGlRaster>();
         }
-        if (backend == RenderBackend::VulkanRaster || backend == RenderBackend::VulkanCompute
+        if (backend == RenderBackend::VulkanCompute
             || backend == RenderBackend::VulkanRayTracing)
         {
             return std::make_unique<VulkanRenderer>(VulkanPath::Raster);
@@ -94,10 +92,6 @@ namespace scene_editor
         if (backend == RenderBackend::OpenGL || backend == RenderBackend::Dx12Raster)
         {
             return std::make_unique<OpenGlRay>();
-        }
-        if (backend == RenderBackend::VulkanRaster)
-        {
-            return std::make_unique<VulkanRenderer>(VulkanPath::Compute);
         }
         if (backend == RenderBackend::VulkanCompute)
         {

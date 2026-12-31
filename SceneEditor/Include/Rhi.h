@@ -15,7 +15,6 @@ namespace scene_editor
         OpenGL,
         Dx12Raster,
         Dx12RayTracing,
-        VulkanRaster,
         VulkanCompute,
         VulkanRayTracing
     };

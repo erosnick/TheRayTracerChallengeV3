@@ -116,32 +116,115 @@ float unpackDistance(vec4 encoded)
     return uintBitsToFloat(bytes.x | (bytes.y << 8) | (bytes.z << 16) | (bytes.w << 24));
 }
 
-float shadowVisibility(vec3 normal)
+// Cubemap 面坐标与三个 API 的方向采样约定一致。
+void shadowBasis(vec3 direction, out vec3 faceAxis, out vec3 uAxis, out vec3 vAxis)
 {
-    if (drawData.shadow.w < 0.5) { return 1.0; }
-    vec3 delta = vWorldPosition - drawData.lightPosition.xyz;
-    float distance = length(delta);
-    if (distance <= drawData.shadow.x || distance >= drawData.shadow.y) { return 1.0; }
-    vec3 direction = delta / distance;
-    vec3 axis = abs(direction.y) < 0.99 ? vec3(0, 1, 0) : vec3(1, 0, 0);
-    vec3 tangent = normalize(cross(direction, axis));
-    vec3 bitangent = cross(direction, tangent);
-    float cosine = max(dot(normal, -direction), 0.1);
-    float slope = sqrt(max(0.0, 1.0 - cosine * cosine)) / cosine;
-    // 与已有光栅路径相同的斜率偏移及 3×3 角空间 PCF，支持跨 Cubemap 面采样。
-    float bias = distance * drawData.shadow.z * max(0.5, 2.0 * slope);
-    float visible = 0.0;
-    const int radius = 1;
-    for (int y = -radius; y <= radius; ++y)
+    vec3 magnitude = abs(direction);
+    if (magnitude.x >= magnitude.y && magnitude.x >= magnitude.z)
     {
-        for (int x = -radius; x <= radius; ++x)
+        float side = sign(direction.x);
+        faceAxis = vec3(side, 0, 0);
+        uAxis = vec3(0, 0, -side);
+        vAxis = vec3(0, -1, 0);
+    }
+    else if (magnitude.y >= magnitude.z)
+    {
+        float side = sign(direction.y);
+        faceAxis = vec3(0, side, 0);
+        uAxis = vec3(1, 0, 0);
+        vAxis = vec3(0, 0, side);
+    }
+    else
+    {
+        float side = sign(direction.z);
+        faceAxis = vec3(0, 0, side);
+        uAxis = vec3(side, 0, 0);
+        vAxis = vec3(0, -1, 0);
+    }
+}
+
+// 将方向对齐到实际采样的 Cubemap 像素中心，避免最近点量化造成距离误差。
+vec3 shadowTexelRay(vec3 direction, float resolution)
+{
+    vec3 faceAxis, uAxis, vAxis;
+    shadowBasis(direction, faceAxis, uAxis, vAxis);
+    vec2 uv = vec2(dot(direction, uAxis), dot(direction, vAxis)) / dot(direction, faceAxis);
+    vec2 cell = clamp(floor((uv * 0.5 + 0.5) * resolution), vec2(0), vec2(resolution - 1.0));
+    uv = (cell + 0.5) * (2.0 / resolution) - 1.0;
+    return normalize(faceAxis + uv.x * uAxis + uv.y * vAxis);
+}
+
+// 二次 B 样条权重使 3×3 PCF 随亚像素位置连续变化。
+vec3 shadowWeights(float fraction)
+{
+    float left = 0.5 - fraction;
+    float right = 0.5 + fraction;
+    return vec3(0.5 * left * left, 0.75 - fraction * fraction, 0.5 * right * right);
+}
+
+// 每个 PCF 样本与接收三角形的切平面比较，只保留浮点误差偏移。
+float shadowVisibility(vec3 point, vec3 normal)
+{
+    vec3 receiverNormal = normalize(cross(dFdx(point), dFdy(point)));
+    vec3 normalDx = dFdx(normal), normalDy = dFdy(normal);
+    const float kFlatNormalEpsilon = 0.0000000001;
+    // 平面法线无需差分，避免世界坐标差分误差在掠射角被放大。
+    if (dot(normalDx, normalDx) + dot(normalDy, normalDy) < kFlatNormalEpsilon)
+    {
+        receiverNormal = normal;
+    }
+    if (!(drawData.shadow.w > 0.5))
+    {
+        return 1.0;
+    }
+    vec3 delta = point - drawData.lightPosition.xyz;
+    float distanceToLight = length(delta);
+    if (distanceToLight <= drawData.shadow.x || distanceToLight >= drawData.shadow.y)
+    {
+        return 1.0;
+    }
+    float texelAngle = drawData.shadow.z;
+    float resolution = 2.0 / texelAngle;
+    vec3 faceAxis, uAxis, vAxis;
+    shadowBasis(delta, faceAxis, uAxis, vAxis);
+    vec2 uv = vec2(dot(delta, uAxis), dot(delta, vAxis)) / dot(delta, faceAxis);
+    vec2 texel = (uv * 0.5 + 0.5) * resolution;
+    vec2 cell = floor(texel);
+    vec2 fraction = texel - cell - 0.5;
+    vec3 weightsX = shadowWeights(fraction.x);
+    vec3 weightsY = shadowWeights(fraction.y);
+    float planeOffset = dot(receiverNormal, delta);
+    const float kParallelEpsilon = 0.00001;
+    const float kRelativeBias = 0.0001;
+    const float kMinBias = 0.00001;
+    const int kRadius = 1;
+    float visible = 0.0;
+    float samples = 0.0;
+    for (int y = -kRadius; y <= kRadius; ++y)
+    {
+        for (int x = -kRadius; x <= kRadius; ++x)
         {
-            vec3 sampleDirection = direction + (tangent * float(x) + bitangent * float(y)) * drawData.shadow.z;
-            float depth = unpackDistance(texture(shadowMap, sampleDirection));
-            visible += distance - bias <= depth ? 1.0 : 0.0;
+            vec2 sampleUv = (cell + vec2(x, y) + 0.5) * texelAngle - 1.0;
+            vec3 sampleDirection = shadowTexelRay(faceAxis
+                + sampleUv.x * uAxis + sampleUv.y * vAxis, resolution);
+            float denominator = dot(receiverNormal, sampleDirection);
+            if (abs(denominator) < kParallelEpsilon)
+            {
+                continue;
+            }
+            float receiverDepth = planeOffset / denominator;
+            if (receiverDepth <= 0.0)
+            {
+                continue;
+            }
+            float depth = unpackDistance(textureLod(shadowMap, sampleDirection, 0.0));
+            float bias = max(kMinBias, receiverDepth * kRelativeBias);
+            float weight = weightsX[x + kRadius] * weightsY[y + kRadius];
+            visible += depth >= drawData.shadow.y || receiverDepth - bias <= depth ? weight : 0.0;
+            samples += weight;
         }
     }
-    return visible / float((2 * radius + 1) * (2 * radius + 1));
+    return samples > 0.0 ? visible / samples : 1.0;
 }
 
 void main()
@@ -169,7 +252,7 @@ void main()
     float diffuse = max(dot(normal, light), 0.0);
     float specular = max(dot(reflect(-light, normal), eye), 0.0);
     vec3 baseColor = drawData.gradient.z < 0.5 ? drawData.color.rgb : patternColor();
-    float visibility = shadowVisibility(normal);
+    float visibility = shadowVisibility(vWorldPosition, normal);
     vec3 color = drawData.pbr.x > 0.5
         ? pbrColor(baseColor, normal, eye, light, visibility)
         : baseColor * (drawData.material.x + drawData.material.y * diffuse * visibility);

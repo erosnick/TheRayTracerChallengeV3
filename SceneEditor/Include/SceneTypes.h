@@ -132,10 +132,13 @@ namespace scene_editor
         glm::vec3& Intensity();
         const glm::vec3& Position() const;
         const glm::vec3& Intensity() const;
+        bool& RasterShadows();
+        bool RasterShadows() const;
 
     private:
         glm::vec3 position_{-6.0f, 9.0f, 6.0f};
         glm::vec3 intensity_{1.0f};
+        bool rasterShadows_ = true;
     };
 
     struct ObjMeshData;
@@ -230,6 +233,7 @@ namespace scene_editor
             glm::vec3 lightPosition_{0.0f};
             glm::vec3 lightIntensity_{1.0f};
             bool lightSelected_ = false;
+            bool rasterShadows_ = true;
         };
 
         SceneObject& Add(ObjectType type);

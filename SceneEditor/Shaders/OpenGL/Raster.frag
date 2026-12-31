@@ -28,6 +28,11 @@ uniform vec4 uClipPlane;
 uniform bool uClipEnabled;
 uniform samplerCube uCubeReflectionTexture;
 uniform bool uCubeReflectionEnabled;
+uniform samplerCube uShadowMap;
+uniform bool uShadowEnabled;
+uniform float uShadowFar;
+uniform float uShadowTexel;
+uniform float uShadowNear;
 out vec4 outColor;
 
 float perlinFade(float t)
@@ -145,7 +150,118 @@ vec3 fresnelSchlick(float viewDotHalf, vec3 f0)
     return f0 + (vec3(1.0) - f0) * pow(1.0 - viewDotHalf, 5.0);
 }
 
-vec3 pbrColor(vec3 baseColor, vec3 normal, vec3 eye, vec3 light)
+// Cubemap 面坐标与三个 API 的方向采样约定一致。
+void shadowBasis(vec3 direction, out vec3 faceAxis, out vec3 uAxis, out vec3 vAxis)
+{
+    vec3 magnitude = abs(direction);
+    if (magnitude.x >= magnitude.y && magnitude.x >= magnitude.z)
+    {
+        float side = sign(direction.x);
+        faceAxis = vec3(side, 0, 0);
+        uAxis = vec3(0, 0, -side);
+        vAxis = vec3(0, -1, 0);
+    }
+    else if (magnitude.y >= magnitude.z)
+    {
+        float side = sign(direction.y);
+        faceAxis = vec3(0, side, 0);
+        uAxis = vec3(1, 0, 0);
+        vAxis = vec3(0, 0, side);
+    }
+    else
+    {
+        float side = sign(direction.z);
+        faceAxis = vec3(0, 0, side);
+        uAxis = vec3(side, 0, 0);
+        vAxis = vec3(0, -1, 0);
+    }
+}
+
+// 将方向对齐到实际采样的 Cubemap 像素中心，避免最近点量化造成距离误差。
+vec3 shadowTexelRay(vec3 direction, float resolution)
+{
+    vec3 faceAxis, uAxis, vAxis;
+    shadowBasis(direction, faceAxis, uAxis, vAxis);
+    vec2 uv = vec2(dot(direction, uAxis), dot(direction, vAxis)) / dot(direction, faceAxis);
+    vec2 cell = clamp(floor((uv * 0.5 + 0.5) * resolution), vec2(0), vec2(resolution - 1.0));
+    uv = (cell + 0.5) * (2.0 / resolution) - 1.0;
+    return normalize(faceAxis + uv.x * uAxis + uv.y * vAxis);
+}
+
+// 二次 B 样条权重使 3×3 PCF 随亚像素位置连续变化。
+vec3 shadowWeights(float fraction)
+{
+    float left = 0.5 - fraction;
+    float right = 0.5 + fraction;
+    return vec3(0.5 * left * left, 0.75 - fraction * fraction, 0.5 * right * right);
+}
+
+// 每个 PCF 样本与接收三角形的切平面比较，只保留浮点误差偏移。
+float shadowVisibility(vec3 point, vec3 normal)
+{
+    vec3 receiverNormal = normalize(cross(dFdx(point), dFdy(point)));
+    vec3 normalDx = dFdx(normal), normalDy = dFdy(normal);
+    const float kFlatNormalEpsilon = 0.0000000001;
+    // 平面法线无需差分，避免世界坐标差分误差在掠射角被放大。
+    if (dot(normalDx, normalDx) + dot(normalDy, normalDy) < kFlatNormalEpsilon)
+    {
+        receiverNormal = normal;
+    }
+    if (!uShadowEnabled)
+    {
+        return 1.0;
+    }
+    vec3 delta = point - uLight;
+    float distanceToLight = length(delta);
+    if (distanceToLight <= uShadowNear || distanceToLight >= uShadowFar)
+    {
+        return 1.0;
+    }
+    float texelAngle = uShadowTexel;
+    float resolution = 2.0 / texelAngle;
+    vec3 faceAxis, uAxis, vAxis;
+    shadowBasis(delta, faceAxis, uAxis, vAxis);
+    vec2 uv = vec2(dot(delta, uAxis), dot(delta, vAxis)) / dot(delta, faceAxis);
+    vec2 texel = (uv * 0.5 + 0.5) * resolution;
+    vec2 cell = floor(texel);
+    vec2 fraction = texel - cell - 0.5;
+    vec3 weightsX = shadowWeights(fraction.x);
+    vec3 weightsY = shadowWeights(fraction.y);
+    float planeOffset = dot(receiverNormal, delta);
+    const float kParallelEpsilon = 0.00001;
+    const float kRelativeBias = 0.0001;
+    const float kMinBias = 0.00001;
+    const int kRadius = 1;
+    float visible = 0.0;
+    float samples = 0.0;
+    for (int y = -kRadius; y <= kRadius; ++y)
+    {
+        for (int x = -kRadius; x <= kRadius; ++x)
+        {
+            vec2 sampleUv = (cell + vec2(x, y) + 0.5) * texelAngle - 1.0;
+            vec3 sampleDirection = shadowTexelRay(faceAxis
+                + sampleUv.x * uAxis + sampleUv.y * vAxis, resolution);
+            float denominator = dot(receiverNormal, sampleDirection);
+            if (abs(denominator) < kParallelEpsilon)
+            {
+                continue;
+            }
+            float receiverDepth = planeOffset / denominator;
+            if (receiverDepth <= 0.0)
+            {
+                continue;
+            }
+            float depth = textureLod(uShadowMap, sampleDirection, 0.0).r * uShadowFar;
+            float bias = max(kMinBias, receiverDepth * kRelativeBias);
+            float weight = weightsX[x + kRadius] * weightsY[y + kRadius];
+            visible += depth >= uShadowFar || receiverDepth - bias <= depth ? weight : 0.0;
+            samples += weight;
+        }
+    }
+    return samples > 0.0 ? visible / samples : 1.0;
+}
+
+vec3 pbrColor(vec3 baseColor, vec3 normal, vec3 eye, vec3 light, float visibility)
 {
     const float pi = 3.14159265358979323846;
     const float metallic = clamp(uPbr.y, 0.0, 1.0);
@@ -174,7 +290,7 @@ vec3 pbrColor(vec3 baseColor, vec3 normal, vec3 eye, vec3 light)
     const float lightGeometry = normalDotLight / (normalDotLight * (1.0 - k) + k);
     const vec3 specular = fresnel * distribution * viewGeometry * lightGeometry
         / max(4.0 * normalDotView * normalDotLight, 0.000001);
-    return (diffuse + specular) * normalDotLight + baseColor * uMaterial.x;
+    return (diffuse + specular) * normalDotLight * visibility + baseColor * uMaterial.x;
 }
 
 void main()
@@ -197,12 +313,13 @@ void main()
     float diffuse = max(dot(normal, light), 0.0);
     float specular = max(dot(reflect(-light, normal), eye), 0.0);
     vec3 baseColor = uPatternType == 0 ? uColor : patternColor();
+    float visibility = shadowVisibility(vWorldPosition, normal);
     vec3 color = uPbr.x > 0.5
-        ? pbrColor(baseColor, normal, eye, light)
-        : baseColor * (uMaterial.x + uMaterial.y * diffuse);
+        ? pbrColor(baseColor, normal, eye, light, visibility)
+        : baseColor * (uMaterial.x + uMaterial.y * diffuse * visibility);
     if (uPbr.x <= 0.5 && diffuse > 0.0)
     {
-        color += vec3(uMaterial.z * pow(specular, max(uMaterial.w, 0.001)));
+        color += vec3(uMaterial.z * pow(specular, max(uMaterial.w, 0.001))) * visibility;
     }
 
     // 反射纹理已包含场景光照，仅对局部光照乘灯光强度。

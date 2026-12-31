@@ -1798,3 +1798,47 @@ Release 全解决方案复建通过。四 GPU 与 CPU 出图已目视复核，�
 **提交前验证**　Release x64 全解决方案、Chapter9 的 11 用例/60 断言、Chapter11 的 23 用例/62 断言通过。Vulkan 与 DXR/GLSL 回归通过，Khronos 验证层及同步检查未报错。七 GPU 路径与 CPU 均重新离屏出图并目视复核，对比图为 `E:/Temp/User/vulkan-submit81/render-paths.png`。Debug 验证沿用第 79.1 条。真实 GUI 切换和拖动未验收，单反射平面/单球及网格内部线性遍历限制保留。
 
 **排除**　不提交 `.vs`、原有 `Chapter11.ReflectionAndRefraction/scene.yaml`、`SceneEditor/Test.yaml`、`ThirdParty/tinyexr/`、编译输出、日志或截图。不恢复或改动已有 stash。
+
+### 82 · 2026-12-31 · 后端菜单去重与光栅阴影对齐
+
+> 有冗余菜单项，另外需要在OpenGL/DX12 Raster也实现点光源阴影
+
+**分析**　`Vulkan Raster` 与 `Vulkan Raster + Compute` 创建相同的两个视口，删除前者。DX12 Raster + GLSL 与 DX12 Raster + DXR 的右视口不同，保留。现有独立阴影分支尚未并入 Vulkan 分支。
+
+**方案与改动**　移入独立分支的 OpenGL/DX12 六面径向深度图、3×3 PCF、斜率偏移和场景变化缓存。灯光面板提供 `Raster Shadows` 开关，默认开启，支持 YAML、未保存状态与历史快照，并同步 Vulkan。透明对象不投射光栅硬阴影，环境光保持不变。所有新增辅助函数保持 private。回归扩展到三个 API 的 Raster 与四条 GPU 光追路径。
+
+**验证进度**　默认 Release 链接遇到运行中的编辑器，用户已保存并关闭。继续构建和离屏验收，结果后补。
+
+#### 82.1 · 构建、GPU 与 CPU 验收
+
+**结果**　Release x64 全解决方案构建通过，输出 `x64/Release/SceneEditor.exe`。独立 Debug/Release 阴影回归均通过，覆盖三个 API、六面及接缝、全部几何类型、PBR、透明及隐藏对象、显隐与变换缓存失效、删除恢复、尺寸变化、YAML 与快照。六面中心红通道均为阴影 62、无阴影 177。OpenGL/Vulkan 的平面反射及动态 Cubemap 均接收阴影。Debug 另测编译失败保留旧管线、恢复与缓存更新。四条 GPU 光追路径不受光栅开关影响。Vulkan 回归启用 Khronos 验证层和同步检查，未报告错误。CPU Chapter11 已用相同场景重新出图。
+
+**出图**　七 GPU 路径与 CPU 对比已目视检查，保存于 `E:/Temp/User/raster82/render-paths.png`。三个 Raster 阴影开关对比为 `raster-shadows.png`。当前场景 OpenGL 对 DX12、Vulkan 的 RGB MAE 分别为 0.000309、0.025529，通道范围 0～255，不代表任意场景逐像素一致。日志为 `raster82-release.log`、`raster82-debug.log` 和 `raster82-vulkan.log`。
+
+**GUI**　修复桌面工具后，实际从 Windows 文件对话框打开 `validation.yaml`。五种后端组合均切换并截图检查，菜单已无重复项。分别关闭三个 API 的 `Raster Shadows`，左视口阴影消失，右侧光追保持不变。Ctrl+Z 恢复阴影，并清除未保存星标。未保存测试操作，未覆盖用户场景。当前编辑器保留在 OpenGL 验收场景。分栏拖动未观察到尺寸变化，本轮不宣称完成拖动验收。
+
+**限制**　透明物体不投射光栅硬阴影。Vulkan 阴影仍逐帧生成，OpenGL/DX12 已按场景变化缓存。源码与文档保留于当前分支工作区，未提交、未推送。原有场景、IDE 文件和 stash 未改动。
+
+### 83 · 2026-12-31 · 修复桌面工具依赖
+
+> 安装`@oai/sky`
+>
+> 继续尝试
+
+**分析与实施**　npm 公共仓库返回 404。本机 Codex 已附带 `@oai/sky 0.8.6`，但解包后作用域目录成为 `%40oai`、`%40statsig`，Statsig 文件名也包含 `%24`。补充目录 junction 与文件硬链接，保留原文件。随后发现统一桌面工具内嵌的 Statsig 3.32.6 具有相同目录问题，补齐该包的映射并重置工具会话。修改仅在 Codex 安装目录，没有加入项目依赖。
+
+**验证**　`@oai/sky` 导入成功。早期原生管道不可用，但恢复统一桌面工具依赖后，窗口枚举、启动编辑器、截图、菜单点击、文件输入与快捷键均成功，不再需要用户重启。安装目录更新后可能需重新检查这些映射。原判断“需要重启 Codex”未获验证，本次已通过依赖修复恢复操作。
+
+### 84 · 2026-12-31 · 修正三个 Raster 的阴影瑕疵
+
+> 3个API的Raster阴影都有瑕疵
+
+**分析方向**　截图显示立方体受光面条纹与接触阴影偏差。三个 Shader 共用“PCF 各样本与中心接收点比较，再加斜率偏移”的规则。先新增凸体受光面无自阴影和掠射角接触测试，验证根因，再同步修正三个 API。
+
+**计划**　按实际 Cubemap 采样方向计算接收平面距离，减少全局偏移造成的脱离。保留 3×3 PCF。使用几何法线匹配阴影通道的三角形，验证近景、六面及接缝、非均匀缩放、阴影开关与已有回归。不改用户场景。
+
+#### 84.1 · 验收
+
+**结果**　Debug、Release 阴影回归通过。Release x64 全解决方案构建通过，输出 `x64/Release/SceneEditor.exe`。近景检查 OpenGL、DX12、Vulkan Raster，立方体受光面未见条纹，接触阴影连续，三者画面一致。完整路径与阴影开关对比见 `E:/Temp/User/raster82/render-paths.png`、`raster-shadows.png`；近景截图分别为 `opengl-near.png`、`dx12-near.png`、`vulkan-near.png`。原场景未改动，未提交或推送。
+
+**限制**　当前阴影图为每面 1024²，使用 3×3 PCF。透明物体不投射光栅硬阴影。

@@ -447,7 +447,8 @@ namespace scene_editor
             base.eye = glm::vec4(eye, 1);
             base.flags = glm::vec4(0, 0, static_cast<float>(pass), clip ? 1 : 0);
             base.clipPlane = clipPlane;
-            base.shadow = glm::vec4(kShadowNear, shadowFar, 2.0f / kShadowSize, 1);
+            base.shadow = glm::vec4(kShadowNear, shadowFar, 2.0f / kShadowSize,
+                scene.Light().RasterShadows() ? 1 : 0);
             if (pass == RasterPass::Main)
             {
                 auto grid = base;

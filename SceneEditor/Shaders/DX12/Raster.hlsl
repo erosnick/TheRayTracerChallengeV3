@@ -13,7 +13,11 @@ cbuffer RootConstants : register(b0)
     float4 uPatternA;
     float4 uPatternB;
     float4 uPatternData;
+    float4 uShadow;
 };
+
+TextureCube<float> uShadowMap : register(t0);
+SamplerState uShadowSampler : register(s0);
 
 struct VertexInput
 {
@@ -159,7 +163,118 @@ float3 FresnelSchlick(float viewDotHalf, float3 f0)
     return f0 + (1.0 - f0) * pow(1.0 - viewDotHalf, 5.0);
 }
 
-float3 PbrColor(float3 baseColor, float3 normal, float3 eye, float3 light)
+// Cubemap 面坐标与三个 API 的方向采样约定一致。
+void shadowBasis(float3 direction, out float3 faceAxis, out float3 uAxis, out float3 vAxis)
+{
+    float3 magnitude = abs(direction);
+    if (magnitude.x >= magnitude.y && magnitude.x >= magnitude.z)
+    {
+        float side = sign(direction.x);
+        faceAxis = float3(side, 0, 0);
+        uAxis = float3(0, 0, -side);
+        vAxis = float3(0, -1, 0);
+    }
+    else if (magnitude.y >= magnitude.z)
+    {
+        float side = sign(direction.y);
+        faceAxis = float3(0, side, 0);
+        uAxis = float3(1, 0, 0);
+        vAxis = float3(0, 0, side);
+    }
+    else
+    {
+        float side = sign(direction.z);
+        faceAxis = float3(0, 0, side);
+        uAxis = float3(side, 0, 0);
+        vAxis = float3(0, -1, 0);
+    }
+}
+
+// 将方向对齐到实际采样的 Cubemap 像素中心，避免最近点量化造成距离误差。
+float3 shadowTexelRay(float3 direction, float resolution)
+{
+    float3 faceAxis, uAxis, vAxis;
+    shadowBasis(direction, faceAxis, uAxis, vAxis);
+    float2 uv = float2(dot(direction, uAxis), dot(direction, vAxis)) / dot(direction, faceAxis);
+    float2 cell = clamp(floor((uv * 0.5 + 0.5) * resolution), float2(0, 0), float2(resolution - 1.0, resolution - 1.0));
+    uv = (cell + 0.5) * (2.0 / resolution) - 1.0;
+    return normalize(faceAxis + uv.x * uAxis + uv.y * vAxis);
+}
+
+// 二次 B 样条权重使 3×3 PCF 随亚像素位置连续变化。
+float3 shadowWeights(float fraction)
+{
+    float left = 0.5 - fraction;
+    float right = 0.5 + fraction;
+    return float3(0.5 * left * left, 0.75 - fraction * fraction, 0.5 * right * right);
+}
+
+// 每个 PCF 样本与接收三角形的切平面比较，只保留浮点误差偏移。
+float ShadowVisibility(float3 worldPosition, float3 normal)
+{
+    float3 receiverNormal = normalize(cross(ddx(worldPosition), ddy(worldPosition)));
+    float3 normalDx = ddx(normal), normalDy = ddy(normal);
+    const float kFlatNormalEpsilon = 0.0000000001;
+    // 平面法线无需差分，避免世界坐标差分误差在掠射角被放大。
+    if (dot(normalDx, normalDx) + dot(normalDy, normalDy) < kFlatNormalEpsilon)
+    {
+        receiverNormal = normal;
+    }
+    if (!(uShadow.x > 0.5))
+    {
+        return 1.0;
+    }
+    float3 delta = worldPosition - uLightPosition.xyz;
+    float distanceToLight = length(delta);
+    if (distanceToLight <= uShadow.w || distanceToLight >= uShadow.y)
+    {
+        return 1.0;
+    }
+    float texelAngle = (2.0 / uShadow.z);
+    float resolution = 2.0 / texelAngle;
+    float3 faceAxis, uAxis, vAxis;
+    shadowBasis(delta, faceAxis, uAxis, vAxis);
+    float2 uv = float2(dot(delta, uAxis), dot(delta, vAxis)) / dot(delta, faceAxis);
+    float2 texel = (uv * 0.5 + 0.5) * resolution;
+    float2 cell = floor(texel);
+    float2 fraction = texel - cell - 0.5;
+    float3 weightsX = shadowWeights(fraction.x);
+    float3 weightsY = shadowWeights(fraction.y);
+    float planeOffset = dot(receiverNormal, delta);
+    const float kParallelEpsilon = 0.00001;
+    const float kRelativeBias = 0.0001;
+    const float kMinBias = 0.00001;
+    const int kRadius = 1;
+    float visible = 0.0;
+    float samples = 0.0;
+    for (int y = -kRadius; y <= kRadius; ++y)
+    {
+        for (int x = -kRadius; x <= kRadius; ++x)
+        {
+            float2 sampleUv = (cell + float2(x, y) + 0.5) * texelAngle - 1.0;
+            float3 sampleDirection = shadowTexelRay(faceAxis
+                + sampleUv.x * uAxis + sampleUv.y * vAxis, resolution);
+            float denominator = dot(receiverNormal, sampleDirection);
+            if (abs(denominator) < kParallelEpsilon)
+            {
+                continue;
+            }
+            float receiverDepth = planeOffset / denominator;
+            if (receiverDepth <= 0.0)
+            {
+                continue;
+            }
+            float depth = uShadowMap.SampleLevel(uShadowSampler, sampleDirection, 0) * uShadow.y;
+            float bias = max(kMinBias, receiverDepth * kRelativeBias);
+            float weight = weightsX[x + kRadius] * weightsY[y + kRadius];
+            visible += depth >= uShadow.y || receiverDepth - bias <= depth ? weight : 0.0;
+            samples += weight;
+        }
+    }
+    return samples > 0.0 ? visible / samples : 1.0;
+}
+
+float3 PbrColor(float3 baseColor, float3 normal, float3 eye, float3 light, float visibility)
 {
     // 光栅路径在像素着色器中计算世界空间直接光，uPbr 按 enabled/metallic/roughness 读取。
     const float pi = 3.14159265358979323846;
@@ -189,7 +304,7 @@ float3 PbrColor(float3 baseColor, float3 normal, float3 eye, float3 light)
     const float lightGeometry = normalDotLight / (normalDotLight * (1.0 - k) + k);
     const float3 specular = fresnel * distribution * viewGeometry * lightGeometry
         / max(4.0 * normalDotView * normalDotLight, 0.000001);
-    return baseColor * uMaterial.x + (diffuse + specular) * normalDotLight;
+    return baseColor * uMaterial.x + (diffuse + specular) * normalDotLight * visibility;
 }
 
 float3 GridColor(float3 worldPosition)
@@ -225,12 +340,13 @@ float4 PSMain(VertexOutput input) : SV_TARGET
     const bool patternEnabled = uPatternData.x > 0.5;
     const bool selected = uColor.w > 0.5;
     const float3 baseColor = patternEnabled ? PatternColor(input.objectPosition) : uColor.rgb;
+    float visibility = ShadowVisibility(input.worldPosition, normal);
     float3 color = uPbr.x > 0.5
-        ? PbrColor(baseColor, normal, eye, light)
-        : baseColor * (uMaterial.x + uMaterial.y * diffuse);
+        ? PbrColor(baseColor, normal, eye, light, visibility)
+        : baseColor * (uMaterial.x + uMaterial.y * diffuse * visibility);
     if (uPbr.x <= 0.5 && diffuse > 0.0)
     {
-        color += uMaterial.z * specular;
+        color += uMaterial.z * specular * visibility;
     }
     color *= uIntensity.rgb;
     color = pow(saturate(color), 1.0 / 2.2);
@@ -243,4 +359,10 @@ float4 PSMain(VertexOutput input) : SV_TARGET
         color = lerp(color, highlight, lerp(0.27, 1.0, rim));
     }
     return float4(color, 1.0);
+}
+
+// Shadow PSO 只写深度，径向距离与 Cubemap 的方向采样无关。
+float ShadowPS(VertexOutput input) : SV_DEPTH
+{
+    return length(input.worldPosition - uLightPosition.xyz) / uShadow.y;
 }

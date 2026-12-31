@@ -152,6 +152,7 @@ if errorlevel 1 exit /b 1</Command>
     <ClInclude Include="Include/Dx12Renderer.h" />
     <ClInclude Include="Include/VulkanRenderer.h" />
     <ClInclude Include="Include/ShaderFiles.h" />
+    <ClInclude Include="Include/PointShadows.h" />
     <ClInclude Include="Include/EditorApp.h" />
     <ClInclude Include="Include/ObjLoader.h" />
     <ClInclude Include="../ModelImport/Model.h" />
@@ -168,6 +169,7 @@ if errorlevel 1 exit /b 1</Command>
   </ItemGroup>
   <ItemGroup>
     <None Include="Tests/VulkanFeatures.yaml" />
+    <None Include="Shaders\OpenGL\Shadow.frag"><CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory></None>
     <None Include="Shaders\OpenGL\Raster.vert"><CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory></None>
     <None Include="Shaders\OpenGL\Raster.frag"><CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory></None>
     <None Include="Shaders\OpenGL\RayTrace.comp"><CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory></None>

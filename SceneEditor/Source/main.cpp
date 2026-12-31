@@ -160,7 +160,7 @@ int main(int argc, char** argv)
         }
         else if (mode == "--vulkan-raster-smoke")
         {
-            backend = scene_editor::RenderBackend::VulkanRaster;
+            backend = scene_editor::RenderBackend::VulkanCompute;
         }
         else if (mode == "--vulkan-rt-smoke")
         {

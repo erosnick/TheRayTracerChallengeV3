@@ -587,7 +587,6 @@ namespace scene_editor
             for (const auto backend : {RenderBackend::OpenGL,
                                        RenderBackend::Dx12Raster,
                                        RenderBackend::Dx12RayTracing,
-                                       RenderBackend::VulkanRaster,
                                        RenderBackend::VulkanCompute,
                                        RenderBackend::VulkanRayTracing})
             {
@@ -805,7 +804,7 @@ namespace scene_editor
         DrawGizmo(origin, size);
         HandleViewportInput(hovered, origin, size);
         DrawFps(origin, backend_ == RenderBackend::OpenGL ? "OpenGL Raster"
-            : backend_ == RenderBackend::VulkanRaster || backend_ == RenderBackend::VulkanCompute
+            : backend_ == RenderBackend::VulkanCompute
                 || backend_ == RenderBackend::VulkanRayTracing ? "Vulkan Raster" : "DX12 Raster");
         ImGui::End();
     }
@@ -844,7 +843,7 @@ namespace scene_editor
         ImGui::Image(static_cast<ImTextureID>(rayBackend_->Texture()), size, {0, 1}, {1, 0});
         DrawLightMarker(origin, size);
         DrawFps(origin, backend_ == RenderBackend::Dx12RayTracing ? "DXR"
-            : backend_ == RenderBackend::VulkanCompute || backend_ == RenderBackend::VulkanRaster ? "Vulkan Compute"
+            : backend_ == RenderBackend::VulkanCompute ? "Vulkan Compute"
             : backend_ == RenderBackend::VulkanRayTracing ? "Vulkan Ray Tracing" : "GLSL Compute");
         ImGui::End();
     }
@@ -864,6 +863,11 @@ namespace scene_editor
             const auto intensityBefore = scene_.Capture();
             ImGui::ColorEdit3("Intensity", &scene_.Light().Intensity().x, ImGuiColorEditFlags_Float);
             TrackItem(intensityBefore);
+
+            const auto shadowBefore = scene_.Capture();
+            ImGui::Checkbox("Raster Shadows", &scene_.Light().RasterShadows());
+            TrackItem(shadowBefore);
+            ImGui::TextDisabled("1024 per face. Transparent objects do not cast.");
             ImGui::End();
             return;
         }

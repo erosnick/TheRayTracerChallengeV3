@@ -378,7 +378,7 @@ namespace scene_editor
             std::filesystem::create_directories(folder);
             auto hardware = CreateRayBackend(RenderBackend::VulkanRayTracing);
             auto compute = CreateRayBackend(RenderBackend::VulkanCompute);
-            auto raster = CreateRasterBackend(RenderBackend::VulkanRaster);
+            auto raster = CreateRasterBackend(RenderBackend::VulkanCompute);
             std::string error;
             for (auto* renderer : {hardware.get(), compute.get(), raster.get()})
             {
