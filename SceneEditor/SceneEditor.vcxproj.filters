@@ -1,8 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <Project ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <ItemGroup>
+    <ClCompile Include="Tests/VulkanRegression.cpp"><Filter>Tests</Filter></ClCompile>
     <ClCompile Include="Source/main.cpp"><Filter>Source</Filter></ClCompile>
     <ClCompile Include="Source/EditorApp.cpp"><Filter>Source</Filter></ClCompile>
+    <ClCompile Include="Source/VulkanRenderer.cpp"><Filter>Source</Filter></ClCompile>
+    <ClCompile Include="Source/VulkanRaster.cpp"><Filter>Source</Filter></ClCompile>
+    <ClCompile Include="Source/VulkanRayTracing.cpp"><Filter>Source</Filter></ClCompile>
     <ClCompile Include="Source/SceneTypes.cpp"><Filter>Source</Filter></ClCompile>
     <ClCompile Include="Source/SceneYaml.cpp"><Filter>Source</Filter></ClCompile>
     <ClCompile Include="Source/Renderer.cpp"><Filter>Source</Filter></ClCompile>
@@ -73,8 +77,10 @@
     <ClCompile Include="..\ThirdParty/yaml-cpp/src/contrib/graphbuilderadapter.cpp"><Filter>ThirdParty\yaml-cpp\Source</Filter></ClCompile>
   </ItemGroup>
   <ItemGroup>
+    <ClInclude Include="Tests/VulkanRegression.h"><Filter>Tests</Filter></ClInclude>
     <ClInclude Include="Include/MaterialPresets.h"><Filter>Header</Filter></ClInclude>
     <ClInclude Include="Include/SceneTypes.h"><Filter>Header</Filter></ClInclude>
+    <ClInclude Include="Include/VulkanRenderer.h"><Filter>Header</Filter></ClInclude>
     <ClInclude Include="Include/SceneYaml.h"><Filter>Header</Filter></ClInclude>
     <ClInclude Include="Include/Renderer.h"><Filter>Header</Filter></ClInclude>
     <ClInclude Include="Include/ComputeRenderer.h"><Filter>Header</Filter></ClInclude>
@@ -94,6 +100,20 @@
     <ClInclude Include="..\ThirdParty/yaml-cpp/include/yaml-cpp/yaml.h"><Filter>ThirdParty\yaml-cpp\Header</Filter></ClInclude>
   </ItemGroup>
   <ItemGroup>
+    <None Include="Shaders\Vulkan\Perlin.glsl"><Filter>Shader\Vulkan</Filter></None>
+    <None Include="Shaders\Vulkan\Raster.frag"><Filter>Shader\Vulkan</Filter></None>
+    <None Include="Shaders\Vulkan\Raster.vert"><Filter>Shader\Vulkan</Filter></None>
+    <None Include="Shaders\Vulkan\RasterData.glsl"><Filter>Shader\Vulkan</Filter></None>
+    <None Include="Shaders\Vulkan\RayGeometry.glsl"><Filter>Shader\Vulkan</Filter></None>
+    <None Include="Shaders\Vulkan\RayPath.glsl"><Filter>Shader\Vulkan</Filter></None>
+    <None Include="Shaders\Vulkan\RayScene.glsl"><Filter>Shader\Vulkan</Filter></None>
+    <None Include="Shaders\Vulkan\RayShade.glsl"><Filter>Shader\Vulkan</Filter></None>
+    <None Include="Shaders\Vulkan\RayTrace.comp"><Filter>Shader\Vulkan</Filter></None>
+    <None Include="Shaders\Vulkan\RayTrace.rchit"><Filter>Shader\Vulkan</Filter></None>
+    <None Include="Shaders\Vulkan\RayTrace.rgen"><Filter>Shader\Vulkan</Filter></None>
+    <None Include="Shaders\Vulkan\RayTrace.rint"><Filter>Shader\Vulkan</Filter></None>
+    <None Include="Shaders\Vulkan\RayTrace.rmiss"><Filter>Shader\Vulkan</Filter></None>
+    <None Include="Tests/VulkanFeatures.yaml"><Filter>Tests</Filter></None>
     <None Include="Shaders\OpenGL\Raster.vert"><Filter>Shader\OpenGL</Filter></None>
     <None Include="Shaders\OpenGL\Raster.frag"><Filter>Shader\OpenGL</Filter></None>
     <None Include="Shaders\OpenGL\RayTrace.comp"><Filter>Shader\OpenGL</Filter></None>
@@ -105,10 +125,12 @@
     <Filter Include="Generated\GLAD"><UniqueIdentifier>{00000002-0000-0000-0000-000000000000}</UniqueIdentifier></Filter>
     <Filter Include="Generated\GLAD\Header"><UniqueIdentifier>{00000003-0000-0000-0000-000000000000}</UniqueIdentifier></Filter>
     <Filter Include="Generated\GLAD\Source"><UniqueIdentifier>{00000004-0000-0000-0000-000000000000}</UniqueIdentifier></Filter>
+    <Filter Include="Tests"><UniqueIdentifier>{00000018-0000-0000-0000-000000000000}</UniqueIdentifier></Filter>
     <Filter Include="Header"><UniqueIdentifier>{00000005-0000-0000-0000-000000000000}</UniqueIdentifier></Filter>
     <Filter Include="Source"><UniqueIdentifier>{00000006-0000-0000-0000-000000000000}</UniqueIdentifier></Filter>
     <Filter Include="Shader"><UniqueIdentifier>{00000014-0000-0000-0000-000000000000}</UniqueIdentifier></Filter>
     <Filter Include="Shader\OpenGL"><UniqueIdentifier>{00000015-0000-0000-0000-000000000000}</UniqueIdentifier></Filter>
+    <Filter Include="Shader\Vulkan"><UniqueIdentifier>{00000017-0000-0000-0000-000000000000}</UniqueIdentifier></Filter>
     <Filter Include="Shader\DX12"><UniqueIdentifier>{00000016-0000-0000-0000-000000000000}</UniqueIdentifier></Filter>
     <Filter Include="ThirdParty"><UniqueIdentifier>{00000007-0000-0000-0000-000000000000}</UniqueIdentifier></Filter>
     <Filter Include="ThirdParty\Dear ImGui"><UniqueIdentifier>{00000008-0000-0000-0000-000000000000}</UniqueIdentifier></Filter>

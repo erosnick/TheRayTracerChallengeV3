@@ -14,7 +14,10 @@ namespace scene_editor
     {
         OpenGL,
         Dx12Raster,
-        Dx12RayTracing
+        Dx12RayTracing,
+        VulkanRaster,
+        VulkanCompute,
+        VulkanRayTracing
     };
 
     const char* RenderBackendName(RenderBackend backend);

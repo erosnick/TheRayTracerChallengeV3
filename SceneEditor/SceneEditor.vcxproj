@@ -25,12 +25,29 @@
   <ImportGroup Label="PropertySheets" />
   <PropertyGroup Label="UserMacros" />
   <ItemDefinitionGroup>
+    <PreBuildEvent>
+      <Command>if not exist "$(OutDir)Shaders\Vulkan" mkdir "$(OutDir)Shaders\Vulkan"
+"$(VULKAN_SDK)\Bin\glslangValidator.exe" -V --target-env vulkan1.2 "$(ProjectDir)Shaders\Vulkan\Raster.vert" -o "$(OutDir)Shaders\Vulkan\Raster.vert.spv"
+if errorlevel 1 exit /b 1
+"$(VULKAN_SDK)\Bin\glslangValidator.exe" -V --target-env vulkan1.2 "$(ProjectDir)Shaders\Vulkan\Raster.frag" -o "$(OutDir)Shaders\Vulkan\Raster.frag.spv"
+if errorlevel 1 exit /b 1
+"$(VULKAN_SDK)\Bin\glslangValidator.exe" -V --target-env vulkan1.2 "$(ProjectDir)Shaders\Vulkan\RayTrace.comp" -o "$(OutDir)Shaders\Vulkan\RayTrace.comp.spv"
+if errorlevel 1 exit /b 1
+"$(VULKAN_SDK)\Bin\glslangValidator.exe" -V --target-env vulkan1.2 "$(ProjectDir)Shaders\Vulkan\RayTrace.rgen" -o "$(OutDir)Shaders\Vulkan\RayTrace.rgen.spv"
+if errorlevel 1 exit /b 1
+"$(VULKAN_SDK)\Bin\glslangValidator.exe" -V --target-env vulkan1.2 "$(ProjectDir)Shaders\Vulkan\RayTrace.rmiss" -o "$(OutDir)Shaders\Vulkan\RayTrace.rmiss.spv"
+if errorlevel 1 exit /b 1
+"$(VULKAN_SDK)\Bin\glslangValidator.exe" -V --target-env vulkan1.2 "$(ProjectDir)Shaders\Vulkan\RayTrace.rchit" -o "$(OutDir)Shaders\Vulkan\RayTrace.rchit.spv"
+if errorlevel 1 exit /b 1
+"$(VULKAN_SDK)\Bin\glslangValidator.exe" -V --target-env vulkan1.2 "$(ProjectDir)Shaders\Vulkan\RayTrace.rint" -o "$(OutDir)Shaders\Vulkan\RayTrace.rint.spv"
+if errorlevel 1 exit /b 1</Command>
+    </PreBuildEvent>
     <ClCompile>
       <WarningLevel>Level3</WarningLevel>
       <MultiProcessorCompilation>true</MultiProcessorCompilation>
       <SDLCheck>true</SDLCheck>
       <AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions>
-      <AdditionalIncludeDirectories>$(ProjectDir);$(ProjectDir)..\ThirdParty\Generated\glad\include;$(ProjectDir)Include;$(ProjectDir)..\ThirdParty\glfw\include;$(ProjectDir)..\ThirdParty\glfw\src;$(ProjectDir)..\ThirdParty\glm;$(ProjectDir)..\ThirdParty\imgui;$(ProjectDir)..\ThirdParty\imgui\backends;$(ProjectDir)..\ThirdParty\ImGuizmo\src;$(ProjectDir)..\ThirdParty\yaml-cpp\include;$(ProjectDir)..\ThirdParty\yaml-cpp\src;$(ProjectDir)..\ThirdParty\fast_obj;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>$(ProjectDir);$(ProjectDir)..\ThirdParty\Generated\glad\include;$(ProjectDir)Include;$(ProjectDir)..\ThirdParty\glfw\include;$(ProjectDir)..\ThirdParty\glfw\src;$(ProjectDir)..\ThirdParty\glm;$(ProjectDir)..\ThirdParty\imgui;$(ProjectDir)..\ThirdParty\imgui\backends;$(ProjectDir)..\ThirdParty\ImGuizmo\src;$(ProjectDir)..\ThirdParty\yaml-cpp\include;$(ProjectDir)..\ThirdParty\yaml-cpp\src;$(ProjectDir)..\ThirdParty\fast_obj;$(VULKAN_SDK)\Include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <PreprocessorDefinitions>_CRT_SECURE_NO_WARNINGS;_GLFW_WIN32;YAML_CPP_STATIC_DEFINE;UNICODE;_UNICODE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <ConformanceMode>true</ConformanceMode>
       <LanguageStandard>stdcpp20</LanguageStandard>
@@ -38,7 +55,8 @@
     <Link>
       <SubSystem>Console</SubSystem>
       <GenerateDebugInformation>true</GenerateDebugInformation>
-      <AdditionalDependencies>opengl32.lib;d3d12.lib;dxgi.lib;dxcompiler.lib;comdlg32.lib;user32.lib;gdi32.lib;shell32.lib;ole32.lib;advapi32.lib;imm32.lib;version.lib;winmm.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalLibraryDirectories>$(VULKAN_SDK)\Lib;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
+      <AdditionalDependencies>opengl32.lib;d3d12.lib;dxgi.lib;dxcompiler.lib;vulkan-1.lib;comdlg32.lib;user32.lib;gdi32.lib;shell32.lib;ole32.lib;advapi32.lib;imm32.lib;version.lib;winmm.lib;%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
   </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)'=='Release'">
@@ -46,6 +64,7 @@
     <Link><GenerateDebugInformation>false</GenerateDebugInformation></Link>
   </ItemDefinitionGroup>
   <ItemGroup>
+    <ClCompile Include="Tests/VulkanRegression.cpp" />
     <ClCompile Include="Source/main.cpp" />
     <ClCompile Include="Source/EditorApp.cpp" />
     <ClCompile Include="Source/SceneTypes.cpp" />
@@ -54,6 +73,9 @@
     <ClCompile Include="Source/ComputeRenderer.cpp" />
     <ClCompile Include="Source/Rhi.cpp" />
     <ClCompile Include="Source/Dx12Renderer.cpp" />
+    <ClCompile Include="Source/VulkanRenderer.cpp" />
+    <ClCompile Include="Source/VulkanRayTracing.cpp" />
+    <ClCompile Include="Source/VulkanRaster.cpp" />
     <ClCompile Include="Source/ShaderFiles.cpp" />
     <ClCompile Include="Source/ObjLoader.cpp" />
     <ClCompile Include="../ModelImport/Gltf.cpp" />
@@ -120,6 +142,7 @@
     <ClCompile Include="..\ThirdParty/yaml-cpp/src/contrib/graphbuilderadapter.cpp" />
   </ItemGroup>
   <ItemGroup>
+    <ClInclude Include="Tests/VulkanRegression.h" />
     <ClInclude Include="Include/MaterialPresets.h" />
     <ClInclude Include="Include/SceneTypes.h" />
     <ClInclude Include="Include/SceneYaml.h" />
@@ -127,6 +150,7 @@
     <ClInclude Include="Include/ComputeRenderer.h" />
     <ClInclude Include="Include/Rhi.h" />
     <ClInclude Include="Include/Dx12Renderer.h" />
+    <ClInclude Include="Include/VulkanRenderer.h" />
     <ClInclude Include="Include/ShaderFiles.h" />
     <ClInclude Include="Include/EditorApp.h" />
     <ClInclude Include="Include/ObjLoader.h" />
@@ -143,11 +167,25 @@
     <ClInclude Include="..\ThirdParty/yaml-cpp/include/yaml-cpp/yaml.h" />
   </ItemGroup>
   <ItemGroup>
+    <None Include="Tests/VulkanFeatures.yaml" />
     <None Include="Shaders\OpenGL\Raster.vert"><CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory></None>
     <None Include="Shaders\OpenGL\Raster.frag"><CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory></None>
     <None Include="Shaders\OpenGL\RayTrace.comp"><CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory></None>
     <None Include="Shaders\DX12\Raster.hlsl"><CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory></None>
     <None Include="Shaders\DX12\RayTrace.hlsl"><CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory></None>
+    <None Include="Shaders\Vulkan\Raster.vert"><CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory></None>
+    <None Include="Shaders\Vulkan\Raster.frag"><CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory></None>
+    <None Include="Shaders\Vulkan\Perlin.glsl"><CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory></None>
+    <None Include="Shaders\Vulkan\RayTrace.comp"><CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory></None>
+    <None Include="Shaders\Vulkan\RayScene.glsl"><CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory></None>
+    <None Include="Shaders\Vulkan\RayGeometry.glsl"><CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory></None>
+    <None Include="Shaders\Vulkan\RayShade.glsl"><CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory></None>
+    <None Include="Shaders\Vulkan\RayPath.glsl"><CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory></None>
+    <None Include="Shaders\Vulkan\RayTrace.rgen"><CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory></None>
+    <None Include="Shaders\Vulkan\RayTrace.rmiss"><CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory></None>
+    <None Include="Shaders\Vulkan\RayTrace.rchit"><CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory></None>
+    <None Include="Shaders\Vulkan\RayTrace.rint"><CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory></None>
+    <None Include="Shaders\Vulkan\RasterData.glsl"><CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory></None>
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <ImportGroup Label="ExtensionTargets" />

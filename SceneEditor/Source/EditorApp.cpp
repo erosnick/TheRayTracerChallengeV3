@@ -586,7 +586,10 @@ namespace scene_editor
         {
             for (const auto backend : {RenderBackend::OpenGL,
                                        RenderBackend::Dx12Raster,
-                                       RenderBackend::Dx12RayTracing})
+                                       RenderBackend::Dx12RayTracing,
+                                       RenderBackend::VulkanRaster,
+                                       RenderBackend::VulkanCompute,
+                                       RenderBackend::VulkanRayTracing})
             {
                 const bool selected = backend == backend_;
                 if (ImGui::Selectable(RenderBackendName(backend), selected))
@@ -801,7 +804,9 @@ namespace scene_editor
         DrawLightMarker(origin, size);
         DrawGizmo(origin, size);
         HandleViewportInput(hovered, origin, size);
-        DrawFps(origin, backend_ == RenderBackend::OpenGL ? "OpenGL Raster" : "DX12 Raster");
+        DrawFps(origin, backend_ == RenderBackend::OpenGL ? "OpenGL Raster"
+            : backend_ == RenderBackend::VulkanRaster || backend_ == RenderBackend::VulkanCompute
+                || backend_ == RenderBackend::VulkanRayTracing ? "Vulkan Raster" : "DX12 Raster");
         ImGui::End();
     }
 
@@ -838,7 +843,9 @@ namespace scene_editor
         rayBackend_->Render(scene_, camera_);
         ImGui::Image(static_cast<ImTextureID>(rayBackend_->Texture()), size, {0, 1}, {1, 0});
         DrawLightMarker(origin, size);
-        DrawFps(origin, backend_ == RenderBackend::Dx12RayTracing ? "DXR" : "GLSL Compute");
+        DrawFps(origin, backend_ == RenderBackend::Dx12RayTracing ? "DXR"
+            : backend_ == RenderBackend::VulkanCompute || backend_ == RenderBackend::VulkanRaster ? "Vulkan Compute"
+            : backend_ == RenderBackend::VulkanRayTracing ? "Vulkan Ray Tracing" : "GLSL Compute");
         ImGui::End();
     }
 

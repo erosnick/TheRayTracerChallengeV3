@@ -53,6 +53,8 @@ cbuffer CameraData : register(b0)
 // 类型编号与 SceneTypes.h 的 ObjectType 一致。
 static const float kCubeType = 2.0;
 static const float kMeshType = 3.0;
+// 与 GLSL 使用相同的世界空间偏移，避免接触处反射和阴影错位。
+static const float kRayEpsilon = 0.0001;
 
 bool CubeInterval(float3 origin, float3 direction, out float entry, out float exitDistance)
 {
@@ -427,7 +429,7 @@ float3 TraceSurface(float3 origin, float3 direction)
     const bool patternEnabled = object.patternData.x > 0.5;
     const float3 baseColor = patternEnabled
         ? PatternColor(object, hitPoint) : object.color.rgb;
-    const float visibility = Blocked(hitPoint + normal * 0.001,
+    const float visibility = Blocked(hitPoint + normal * kRayEpsilon,
         lightDirection, lightDistance) ? 0.0 : 1.0;
     float3 color = baseColor * (object.material.x + object.material.y * diffuse);
     if (object.pbr.x > 0.5)
@@ -475,9 +477,9 @@ struct TracePath
 
 float3 TraceColor(float3 origin, float3 direction, uint depth, float currentIor)
 {
-    // DXR Library 不允许递归函数。用固定路径队列展开反射和折射分支。
-    static const uint kMaxTracePaths = 16;
-    static const uint kMaxTraceDepth = 4;
+    // 与 CPU/GLSL 使用相同深度，栈只限制待处理分支，避免累计路径数截断透射。
+    static const uint kMaxTracePaths = 64;
+    static const uint kMaxTraceDepth = 5;
     TracePath paths[kMaxTracePaths];
     paths[0].origin = origin;
     paths[0].direction = direction;
@@ -487,9 +489,9 @@ float3 TraceColor(float3 origin, float3 direction, uint depth, float currentIor)
     uint pathCount = 1;
     float3 color = 0.0;
 
-    for (uint pathIndex = 0; pathIndex < kMaxTracePaths && pathIndex < pathCount; ++pathIndex)
+    while (pathCount > 0)
     {
-        const TracePath path = paths[pathIndex];
+        const TracePath path = paths[--pathCount];
         uint index;
         float distance;
         float3 normal;
@@ -514,15 +516,17 @@ float3 TraceColor(float3 origin, float3 direction, uint depth, float currentIor)
             reflectionWeight *= reflectance;
             refractionWeight *= 1.0 - reflectance;
         }
-        color += path.throughput * surfaceColor
-            * max(0.0, 1.0 - reflectionWeight - refractionWeight);
+        // Phong 保留书中的叠加规则，PBR 才扣除反射和透射占用的表面权重。
+        const float surfaceWeight = object.pbr.x > 0.5
+            ? max(0.0, 1.0 - reflectionWeight - refractionWeight) : 1.0;
+        color += path.throughput * surfaceColor * surfaceWeight;
         if (path.depth >= kMaxTraceDepth)
         {
             continue;
         }
         if (reflectionWeight > 0.0 && pathCount < kMaxTracePaths)
         {
-            paths[pathCount].origin = hitPoint + normal * 0.001;
+            paths[pathCount].origin = hitPoint + normal * kRayEpsilon;
             paths[pathCount].direction = normalize(reflect(path.direction, normal));
             paths[pathCount].throughput = path.throughput * reflectionWeight;
             paths[pathCount].ior = etaI;
@@ -535,7 +539,7 @@ float3 TraceColor(float3 origin, float3 direction, uint depth, float currentIor)
             && pathCount < kMaxTracePaths)
         {
             const float cosineT = sqrt(1.0 - sineSquaredT);
-            paths[pathCount].origin = hitPoint - normal * 0.001;
+            paths[pathCount].origin = hitPoint - normal * kRayEpsilon;
             paths[pathCount].direction = normalize(path.direction * ratio
                 + normal * (ratio * cosineI - cosineT));
             paths[pathCount].throughput = path.throughput * refractionWeight;
@@ -564,7 +568,7 @@ void RayGen()
     RayDesc ray;
     ray.Origin = cameraOrigin.xyz;
     ray.Direction = direction;
-    ray.TMin = 0.001;
+    ray.TMin = kRayEpsilon;
     ray.TMax = 1000.0;
     TraceRay(Scene, RAY_FLAG_NONE, 0xff, 0, 1, 0, ray, payload);
     // 在线性空间完成路径累加，写入显示纹理时与 GLSL 使用相同伽马。

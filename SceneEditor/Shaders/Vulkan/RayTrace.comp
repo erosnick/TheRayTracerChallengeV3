@@ -1,0 +1,22 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+layout(set = 0, binding = 0, rgba8) writeonly uniform image2D uOutput;
+#include "RayScene.glsl"
+#include "RayGeometry.glsl"
+bool findHit(vec3 origin, vec3 direction, float maxDistance, out Hit closest)
+{
+    closest.distance = maxDistance;
+    closest.objectIndex = -1;
+    for (int i = 0; i < sceneData.resolutionData.z; ++i)
+    {
+        Hit candidate;
+        if (intersectObject(i, origin, direction, closest.distance, candidate))
+        {
+            closest = candidate;
+        }
+    }
+    return closest.objectIndex >= 0;
+}
+#include "RayShade.glsl"
+#include "RayPath.glsl"

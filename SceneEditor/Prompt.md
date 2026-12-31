@@ -1714,3 +1714,87 @@ DX12 网格复用平面几何与常量布局，eye.w 标记网格绘制。单独
 > 推送完成的部分
 
 Release 全解决方案复建通过。四 GPU 与 CPU 出图已目视复核，图像保存在 `E:/Temp/User/RTC-gltf-merge/external-shaders-five-paths.png`。提交包含外置 Shader、Debug 热重载、DXC/SM6 和 Compute 工作组修复。原有场景与 IDE 文件不提交。
+
+### 76 · 2026-12-31 · Vulkan、IBL 与 Runtime 分阶段方案
+
+> 计划有变，先实现 Vulkan 后端，验证后在三个图形 API 一次性实现 IBL/HDRI，并添加只读 Runtime。
+>
+> 确认 Vulkan Raster、Compute 和硬件 Ray Tracing；Raster 覆盖现有 OpenGL/DX12 光栅功能并集；通过 readback 接入 OpenGL ImGui；IBL 覆盖 Raster 与光追视口。Runtime 无参数启动默认场景，列出全部路径，只提供相机导航。
+>
+> 三项任务分别创建新分支，按顺序继承。
+
+**分支**　`feature/vulkan-renderer` 从 `main` 建立。全部 Vulkan 路径和场景比较通过后，`feature/raster-ibl` 从 Vulkan 分支建立并覆盖 OpenGL/Vulkan/DX12 的 Raster 与 Compute/DXR 光追视口。IBL 完成后，`feature/scene-runtime` 从 IBL 分支建立，提供只读场景展示程序。现有点光源阴影分支保持独立，双方验收后再讨论合并。
+
+**Runtime 决策**　无命令行场景参数时加载默认场景。支持所有 Raster、Compute 和硬件光追路径，保留相机导航，不开放场景编辑。
+
+**验收方向**　RTX 2060 与 VS18 / Vulkan SDK 1.4.363.0。对照当前 GL/DX12/DXR 的对象、PBR、Pattern/Perlin、光照、反射/折射和点光源阴影。逐路径构建、离屏出图和场景切换回归，后续再恢复已暂存的 IBL 工作到继承分支。
+
+**进度**　Vulkan 源码接入已开始，当前仅完成离屏后端骨架。
+
+#### 76.1 · Vulkan 后端骨架
+
+**实际改动**　新增 Vulkan instance/device、队列、命令缓冲、离屏颜色与深度目标、GPU 到 CPU readback，再上传到现有 OpenGL ImGui 纹理。后端选择已加入界面。Vulkan Compute 与 Ray Tracing 仍未实现，Raster 目前只清屏，尚未绘制场景。
+
+**验证**　VS18 Release x64 全量重建通过。尚无场景渲染或 Vulkan GPU 路径验收。
+
+### 77 · 2026-12-31 · Vulkan Raster 与 Compute 首轮实现
+
+**实际改动**　Vulkan Raster 加入球体、平面、立方体和 OBJ/glTF 三角网格绘制，含 Phong、GGX PBR、四种 Pattern、Perlin、选择高亮和地面辅助网格。Vulkan Compute 复用现有 GLSL 光追求交与材质实现，接入场景 SSBO、输出存储图像和 readback。两条路径均复用 SceneEditor 相机、灯光和显隐状态。加入 `--vulkan-raster-smoke`、`--vulkan-compute-smoke` 离屏测试入口。
+
+**验证**　VS18 Debug 与 Release x64 构建通过。RTX 2060 上对 Cornell Box、PBR/Pattern、Perlin、OBJ 和 glTF 场景运行 Raster 与 Compute smoke test，测试覆盖尺寸缩放、重复派发和中心拾取。Khronos Validation Layer 未报告 VUID。与 OpenGL Raster 的 RGB 平均绝对差为 Cornell 0.17、PBR/Pattern 2.34、Perlin 2.35。Compute 对照为 Cornell 0.025、Perlin 0.000。对照图保存在 `E:/Temp/User/compare-gl-pbr.ppm`、`E:/Temp/User/compare-vk-pbr.ppm`、`E:/Temp/User/compare-gl-perlin-cs.ppm` 和 `E:/Temp/User/compare-vk-perlin-cs.ppm`。
+
+**未完成**　Vulkan 硬件 Ray Tracing、点光源阴影、平面反射与动态 Cubemap 尚未实现，Ray Tracing 下拉项暂时禁用。Raster 仍需与 DX12 做场景对照，Compute 尚需 DXR 与 CPU 对照。
+
+### 78 · 2026-12-31 · Vulkan 硬件光追与光栅补齐
+
+> 继续完成 Vulkan 硬件 Ray Tracing、Raster 点光源阴影、平面反射和动态 Cubemap
+
+**方案**　使用 KHR Ray Tracing Pipeline、程序化 AABB BLAS/TLAS 与 SBT。球体、平面、立方体保留解析求交，网格沿用三角形求交。Raster 增加六面点光源距离图、镜像相机反射和单球动态 Cubemap，辅助通道使用线性颜色。沿用 readback。完成后做验证层、尺寸变化与场景对比。
+
+**实际改动**　新增 `VulkanRayTracing.cpp` 与 `VulkanRaster.cpp`。硬件路径使用 KHR RT Pipeline、SBT、程序化 AABB BLAS/TLAS 和 `vkCmdTraceRaysKHR`，缓存未变化的 AABB。球、有限平面和立方体解析求交，网格在对象 AABB 内遍历三角形。Compute 与硬件 RT 共享求交和着色文件。Raster 增加 1024² 六面点光源距离图、3×3 PCF、镜像相机平面反射和单球六面动态 Cubemap。反射捕获使用线性颜色，主视图合成后执行一次 gamma。独立描述符隔离读写附件，动态 UBO 随 draw 数扩容。启用硬件 RT 下拉项并显示对应视口标签，补齐 VS 文件筛选器。
+
+**验证**　VS18 Release x64 全解决方案、SceneEditor Debug x64 构建通过。RTX 2060 上，Debug/Release 的 `--vulkan-regression` 均通过，Khronos 验证层和同步验证未报告错误。320×240 回归覆盖 Cornell、PBR、OBJ/glTF、非均匀及负缩放、显隐、删除、空场景重载、灯光移动、折射、四种带 Perlin 的 Pattern、捕获更新和 Cubemap 六面方向。硬件 RT 对 Compute 的 RGB MAE 为 Cornell 0.0297613，其余场景不超过 0.0000218，范围 0～255。关闭平面反射、球反射、点光源阴影分别改变 32114、3140、1508 像素。排除直接几何与阴影变化后，移动源物体仍使平面反射、球反射分别改变 4428、337 像素。OpenGL Raster/Compute、DX12 Raster/DXR、Vulkan Raster/Compute/RT 七条路径均完成离屏出图、缩放重建与重复派发，Raster 另测中心拾取。已目视复核对比图。
+
+**复现**　在仓库根执行 `x64/Release/SceneEditor.exe --vulkan-regression E:/Temp/User/vulkan78-regression`。单路径使用 `--vulkan-raster-smoke`、`--vulkan-compute-smoke`、`--vulkan-rt-smoke`，其后依次传 PPM 输出路径、YAML 输入路径。另提供 `--opengl-raster-smoke`、`--opengl-compute-smoke`、`--dx12-raster-smoke`、`--dxr-smoke`。PPM 按顶行优先写入。解决方案 Release 输出为 `x64/Release/SceneEditor.exe`。
+
+**验收文件**　`E:/Temp/User/vulkan78-regression/paths.png` 为跨 API 对比，`features.png` 为阴影与反射开关对比。日志位于 `E:/Temp/User/vulkan78-regression.log` 与 `E:/Temp/User/vulkan78-debug.log`。新增场景 `SceneEditor/Tests/VulkanFeatures.yaml`，不覆盖现有场景。
+
+**限制**　光栅反射每帧只捕获首个可见反射平面与首个可见反射球，捕获结果不递归反射。透明表面不写入光栅硬阴影。捕获颜色为 RGBA8，不保留 HDR 范围。硬件 RT 使用对象级 AABB，网格内部尚无线性遍历之外的加速。未做性能基准。界面工具无法导入 `@oai/sky`，尚未完成真实 GUI 的后端切换与拖动分栏验收。现有 DXR 对 Phong 也扣减反射/透射的表面光照权重，GLSL 仅对 PBR 扣减，故本场景与 DXR 的 RGB MAE 为 14.5250。Vulkan 遵循现有 GLSL，未修改 DXR。CPU 本轮未重新出图。全部修改仍在 `feature/vulkan-renderer` 工作区，未提交、未推送。
+
+### 79 · 2026-12-31 · 修正 DXR 的 Phong 反射混合
+
+> 既有差异如果是Bug就进行修复
+
+**分析与方案**　核对 `ShadowWorld::shadeHit`、GLSL 与 DXR。CPU/GLSL 的 Phong 表面光照与反射、折射相加，PBR 才扣除光学分支的表面权重。DXR 无条件扣减，导致反射 Phong 地板偏暗，属于后端实现错误。仅修正 DXR 的条件，保留 PBR 规则。新增 Phong/PBR × 反射系数 0/0.5/1 × 透明度 0/0.5/1 的 18 组回归，并用单平面背景混合公式独立核对中心像素。
+
+**补充发现**　CPU 联测发现 `Chapter9.Planes/SceneLoader.cpp` 把有限平面尺寸同时写入局部边界和模型缩放，世界尺寸被重复放大。改用半单位局部边界，尺寸仅保留在模型矩阵中。未指定尺寸的无限平面保持原行为。`SceneLoaderTests.cpp` 增加尺寸、非均匀缩放和平移后的内外边界回归。
+
+**实际改动**　DXR 的 `surfaceWeight` 仅在 PBR 开启时扣减。`VulkanRegression.cpp` 增加 18 组 DXR/GLSL 对照和独立混合公式核对，覆盖纯反射、纯透射及 Fresnel 混合。CPU 加载器修正有限平面重复缩放，未更改材质或场景文件。
+
+**验证**　Release x64 全解决方案、SceneEditor Debug x64 构建通过。Debug/Release GPU 回归通过，Vulkan 验证层与同步检查未报错。18 组 DXR/GLSL RGB MAE 不超过 0.00000869，中心像素符合独立混合公式。临时恢复输出目录中的旧 DXR 规则后，回归按预期失败，随后已恢复修复版。CPU/DXR 的 18 组场景中心像素一致，全图 RGB MAE 不超过 0.03068。实际功能场景的 DXR/GLSL RGB MAE 从 14.5250 降至 0.07577，CPU/GLSL 为 0.02510，范围均为 0～255。剩余误差集中在边缘、求交偏移和递归路径差异，未宣称逐像素一致。Chapter9 RunTest 全部通过，11 用例、60 断言。
+
+**验收文件**　修复前后、GLSL 与 CPU 对比为 `E:/Temp/User/ray79-regression/reflection-fix.png`。日志为 `E:/Temp/User/ray79-regression.log`、`ray79-debug.log`、`ray79-regression/cpu-compare.log` 与 `negative-control.log`。仍未进行真实 GUI 点击验收。修改保留在当前分支，未提交、未推送。
+
+#### 79.1 · 残余差异与最终复验
+
+**后续修正**　误差分布集中在球体与地板之间的多次反射处。DXR 原深度为 4，CPU/GLSL 为 5，且原队列把累计路径数限制为 16。统一为深度 5，并改用 64 项待处理栈，避免多分支反射/折射提前截断。再将 DXR 的阴影、反射、透射偏移统一为 GLSL 的世界空间 `0.0001`，消除接触边界错位。
+
+**最终验证**　Debug/Release 回归通过，18 组混合测试保持通过。新增对向镜面和三层透射分支测试，DXR/GLSL RGB MAE 均为 0。分别临时恢复旧深度和旧队列后，对应测试均按预期失败，输出目录的 Shader 随后已恢复并核对与源码一致。实际功能场景的 DXR/GLSL RGB MAE 最终从 14.5250 降至 0.00001302，不存在通道差值超过 2 的像素。此数据仅代表当前场景，不代表全部场景逐像素一致。Chapter9 的 11 用例/60 断言、Chapter11 的 23 用例/62 断言全部通过。`git diff --check` 通过。
+
+**记录更正**　第 79 条中的 0.07577 是仅修正 Phong 权重后的中间结果。最终对比图 `E:/Temp/User/ray79-regression/reflection-fix.png` 已更新。旧深度、旧队列的失败日志分别为 `negative-depth.log`、`negative-queue.log`。未提交、未推送。
+
+### 80 · 2026-12-31 · 顺序任务持续执行规范
+
+> 在AGENTS.MD加入一条，安排顺序执行的任务不要擅自中断，如果遇到阻碍及时询问，否则就自我迭代验证持续推进直到完成。
+
+**实施**　在根 `AGENTS.md` 新增任务执行规则，按用户要求持续推进顺序任务，遇阻及时询问。
+
+### 81 · 2026-12-31 · 提交 Vulkan 阶段成果
+
+> 将目前的成果先提交推送
+
+**范围**　提交 Vulkan Raster/Compute/KHR 硬件光追、光栅点光源阴影与反射、DXR 混合及路径修复、CPU 有限平面尺寸修复、回归测试、开发记录和顺序任务执行规则。保留原作者配置，使用实际提交时间。推送当前 `feature/vulkan-renderer` 分支。
+
+**提交前验证**　Release x64 全解决方案、Chapter9 的 11 用例/60 断言、Chapter11 的 23 用例/62 断言通过。Vulkan 与 DXR/GLSL 回归通过，Khronos 验证层及同步检查未报错。七 GPU 路径与 CPU 均重新离屏出图并目视复核，对比图为 `E:/Temp/User/vulkan-submit81/render-paths.png`。Debug 验证沿用第 79.1 条。真实 GUI 切换和拖动未验收，单反射平面/单球及网格内部线性遍历限制保留。
+
+**排除**　不提交 `.vs`、原有 `Chapter11.ReflectionAndRefraction/scene.yaml`、`SceneEditor/Test.yaml`、`ThirdParty/tinyexr/`、编译输出、日志或截图。不恢复或改动已有 stash。

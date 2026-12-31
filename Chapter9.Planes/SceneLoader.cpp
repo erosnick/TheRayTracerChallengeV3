@@ -543,8 +543,10 @@ LoadedScene loadScene(const std::filesystem::path& path)
         if (data.type == "plane")
         {
             const bool finite = data.hasSize && data.planeWidth > 0 && data.planeDepth > 0;
+            // 尺寸已进入模型矩阵，局部边界保持半单位，避免重复放大。
+            constexpr double halfExtent = 0.5;
             Plane plane = finite
-                ? Plane(data.planeWidth * 0.5, data.planeDepth * 0.5)
+                ? Plane(halfExtent, halfExtent)
                 : Plane();
             plane.setMaterial(material);
             const auto transform = finite

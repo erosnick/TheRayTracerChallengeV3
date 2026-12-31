@@ -1,0 +1,20 @@
+#version 460
+#extension GL_EXT_ray_tracing : require
+#extension GL_GOOGLE_include_directive : require
+#define HARDWARE_RT
+layout(set = 0, binding = 0, rgba8) writeonly uniform image2D uOutput;
+#include "RayScene.glsl"
+layout(set = 0, binding = 4) uniform accelerationStructureEXT sceneAcceleration;
+layout(location = 0) rayPayloadEXT Hit rayHit;
+
+bool findHit(vec3 origin, vec3 direction, float maxDistance, out Hit closest)
+{
+    rayHit.objectIndex = -1;
+    rayHit.distance = maxDistance;
+    traceRayEXT(sceneAcceleration, gl_RayFlagsOpaqueEXT, 0xff, 0, 0, 0,
+        origin, kRayEpsilon, direction, maxDistance, 0);
+    closest = rayHit;
+    return closest.objectIndex >= 0;
+}
+#include "RayShade.glsl"
+#include "RayPath.glsl"

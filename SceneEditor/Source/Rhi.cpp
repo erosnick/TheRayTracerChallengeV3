@@ -3,6 +3,7 @@
 #include "ComputeRenderer.h"
 #include "Dx12Renderer.h"
 #include "Renderer.h"
+#include "VulkanRenderer.h"
 
 namespace scene_editor
 {
@@ -63,6 +64,12 @@ namespace scene_editor
             return "DX12 Raster + GLSL";
         case RenderBackend::Dx12RayTracing:
             return "DX12 Raster + DXR";
+        case RenderBackend::VulkanRaster:
+            return "Vulkan Raster";
+        case RenderBackend::VulkanCompute:
+            return "Vulkan Raster + Compute";
+        case RenderBackend::VulkanRayTracing:
+            return "Vulkan Raster + Ray Tracing";
         }
         return "Unknown";
     }
@@ -73,6 +80,11 @@ namespace scene_editor
         {
             return std::make_unique<OpenGlRaster>();
         }
+        if (backend == RenderBackend::VulkanRaster || backend == RenderBackend::VulkanCompute
+            || backend == RenderBackend::VulkanRayTracing)
+        {
+            return std::make_unique<VulkanRenderer>(VulkanPath::Raster);
+        }
         // 两种 DX12 配置的左视口都走光栅管线，只有右视口可启用 DXR。
         return std::make_unique<Dx12Renderer>(false);
     }
@@ -82,6 +94,18 @@ namespace scene_editor
         if (backend == RenderBackend::OpenGL || backend == RenderBackend::Dx12Raster)
         {
             return std::make_unique<OpenGlRay>();
+        }
+        if (backend == RenderBackend::VulkanRaster)
+        {
+            return std::make_unique<VulkanRenderer>(VulkanPath::Compute);
+        }
+        if (backend == RenderBackend::VulkanCompute)
+        {
+            return std::make_unique<VulkanRenderer>(VulkanPath::Compute);
+        }
+        if (backend == RenderBackend::VulkanRayTracing)
+        {
+            return std::make_unique<VulkanRenderer>(VulkanPath::RayTracing);
         }
         return std::make_unique<Dx12Renderer>(true);
     }

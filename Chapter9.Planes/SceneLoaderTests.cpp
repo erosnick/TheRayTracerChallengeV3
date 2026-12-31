@@ -8,6 +8,54 @@
 
 using namespace raytracer;
 
+SCENARIO("A loaded plane applies size only once")
+{
+    const auto ticks = std::chrono::steady_clock::now().time_since_epoch().count();
+    const auto path = std::filesystem::temp_directory_path()
+        / ("ray-plane-size-" + std::to_string(ticks) + ".yaml");
+    {
+        std::ofstream output(path);
+        REQUIRE(output.good());
+        output << R"(camera:
+  horizontal_size: 1
+  vertical_size: 1
+  field_of_view: 1
+  from: [0, 1, 5]
+  to: [0, 0, 0]
+  up: [0, 1, 0]
+objects:
+  - type: plane
+    size: [4, 6]
+  - type: plane
+    size: [4, 6]
+    transform:
+      - translate: [5, -1, 2]
+      - scale: [2, 1, 3]
+  - type: plane
+)";
+    }
+    const auto scene = loadScene(path);
+    std::filesystem::remove(path);
+    const auto& objects = scene.world.objects();
+    REQUIRE(objects.size() == 3);
+    constexpr double edgeOffset = 0.01;
+    const auto hits = [&](std::size_t index, double x, double z)
+    {
+        return objects[index]->intersect(Ray(point(x, 1, z), vector(0, -1, 0))).size();
+    };
+
+    // 边缘以内接受，边缘以外拒绝，尺寸再与对象缩放组合。
+    CHECK(hits(0, 2 - edgeOffset, 0) == 1);
+    CHECK(hits(0, 2 + edgeOffset, 0) == 0);
+    CHECK(hits(0, 0, -3 + edgeOffset) == 1);
+    CHECK(hits(0, 0, -3 - edgeOffset) == 0);
+    CHECK(hits(1, 9 - edgeOffset, 2) == 1);
+    CHECK(hits(1, 9 + edgeOffset, 2) == 0);
+    CHECK(hits(1, 5, -7 + edgeOffset) == 1);
+    CHECK(hits(1, 5, -7 - edgeOffset) == 0);
+    CHECK(hits(2, 100, 100) == 1);
+}
+
 SCENARIO("A scene loads a transformed two-color pattern")
 {
     const auto ticks = std::chrono::steady_clock::now().time_since_epoch().count();

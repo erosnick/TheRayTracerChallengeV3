@@ -1,0 +1,20 @@
+#version 460
+#extension GL_EXT_ray_tracing : require
+#extension GL_GOOGLE_include_directive : require
+#include "RayScene.glsl"
+#include "RayGeometry.glsl"
+hitAttributeEXT vec3 hitNormal;
+void main()
+{
+    int index = gl_PrimitiveID;
+    if (index >= sceneData.resolutionData.z)
+    {
+        return;
+    }
+    Hit hit;
+    if (intersectObject(index, gl_WorldRayOriginEXT, gl_WorldRayDirectionEXT, gl_RayTmaxEXT, hit))
+    {
+        hitNormal = hit.normal;
+        reportIntersectionEXT(hit.distance, 0);
+    }
+}
