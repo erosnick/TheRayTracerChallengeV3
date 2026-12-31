@@ -1942,3 +1942,34 @@ Release 全解决方案复建通过。四 GPU 与 CPU 出图已目视复核，�
 **验证**　隔离副本改用 meadow。两个项目 Release x64 构建通过，四份 EXR 的源文件与部署副本哈希一致。Editor 七条 GPU 路径均输出 Meadow 背景，Runtime OpenGL 的开关对照通过。移走测试输出里的 EXR 后复现背景消失。DX12 验证使用 Windows SDK 自带的配套 DXC 和 DXIL。
 
 **限制**　综合测试中 Vulkan Raster 与 GLSL 的构图比对低于阈值。相同 Meadow 场景的 Vulkan Raster 输出与修复前逐字节一致。产物位于 E:/Temp/SceneEditor-Hdri-20270101-021543。
+
+### 87 · 2027-01-01 · 光照与 Console
+
+> 修复上面的问题并推送之后，继续进行下列任务：
+>
+> 新建features/lighting分支实现以下功能：
+>
+> 1.体积大的exr每次加载很慢，有没有优化方案
+> 2.添加平行光的实现，包括阴影
+> 3.添加聚光灯的实现，包括阴影
+> 4.光追加入二次弹射，弹射次数可选
+> 5.底部添加一个Console窗口，暂时先输出编辑器操作历史，API初始化，报错信息
+>
+> 如果有提问，先一致按照建议进行实施，不用等待回复确认，但是记录选项以备回溯
+
+**分析**　EXR 解码和 IBL 预计算在重启后会重复。原场景只有一个点光源，光追的镜面反射和折射深度固定为 5。
+
+**实施选项**
+
+- HDRI 首次同步预计算，缓存天空、漫反射、镜面各级和 BRDF LUT 到 `%LOCALAPPDATA%/TheRayTracerChallenge/IblCache`。按规范路径、源大小、修改时间及版本失效。截断或读取失败时重建，缓存写入失败时继续渲染。本轮暂不采用异步加载或降低分辨率。
+- 复用现有灯光实体，支持点光、平行光和聚光。平行光使用覆盖场景的正交阴影图，聚光复用径向深度 Cubemap，在内外锥间平滑过渡。光追按灯型限制阴影射线距离。灯光设置支持 YAML 和撤销。
+- `ray_bounces` 限制主射线后的镜面反射和折射，范围 0～8，默认 5。通过 Scene 面板修改并保存到 YAML。漫反射间接光照留待后续。
+- 底部 Console 保留 512 条会话日志，支持清空和自动滚动。记录编辑、文件操作、后端初始化和渲染错误。同一渲染错误去重。
+
+**实施与验证**　默认 HDRI 部署修复已推送到 `main`，远端 HEAD 为 `04e1d73`。光照从该提交派生 `features/lighting`。SceneEditor、SceneRuntime 和 Chapter11 Release x64 构建通过。七条 GPU 路径和 CPU 对照验证平行光、聚光、阴影及聚光方向。四条 GPU 光追与 CPU 的双镜测试中，中心射线在第二次弹射后才看到橙墙。Vulkan、点光源阴影及 YAML 往返回归通过。
+
+**性能与截图**　4K studio EXR 离屏测试冷加载 11.15 秒、缓存命中 0.73 秒。截断缓存后重建成功，三份 PPM 哈希相同。结果包括进程启动和渲染耗时。离屏验收图为 `lighting-paths-1.png`、`lighting-paths-2.png`、`lighting-bounces.png`，GUI 启动截图为 `lighting-console-final.png`，均在 `E:/Temp/SceneEditor-Hdri-20270101-021543`。
+
+**边界**　已确认高 DPI 下可见 Console 初始日志和弹射滑块。因桌面操作服务不可用，未复测控件拖动和操作日志的完整交互。当前保留单光源、同步首次加载及 Raster 透明投影限制。
+
+**Runtime 复核**　同一聚光场景已通过独立程序的七条路径离屏输出，产物位于本轮临时目录的 `lighting-runtime`。

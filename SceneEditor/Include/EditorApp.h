@@ -1,6 +1,8 @@
 #pragma once
 
 #include <array>
+#include <deque>
+#include <unordered_set>
 #include <filesystem>
 #include <memory>
 #include <optional>
@@ -44,6 +46,11 @@ namespace scene_editor
         void DrawViewport();
         void DrawRayTraceViewport();
         void DrawInspector();
+        void DrawConsole();
+        void DrawLight();
+        void SetStatus(std::string message, bool error = false);
+        void Log(std::string message, bool error = false);
+        bool RenderView(IViewportBackend* backend, const ImVec2& size, const char* name);
         void DrawEnvironment();
         void DrawGizmo(const ImVec2& origin, const ImVec2& size);
         void DrawLightMarker(const ImVec2& origin, const ImVec2& size);
@@ -95,7 +102,16 @@ namespace scene_editor
         ImGuizmo::OPERATION gizmoOperation_ = ImGuizmo::TRANSLATE;
         ImGuizmo::MODE gizmoMode_ = ImGuizmo::LOCAL;
         std::filesystem::path scenePath_ = kDefaultScene;
+        struct ConsoleLine
+        {
+            double time;
+            std::string message;
+            bool error;
+        };
         std::string status_;
+        std::deque<ConsoleLine> console_;
+        std::unordered_set<std::string> renderErrors_;
+        bool consoleScroll_ = true;
         PendingAction pendingAction_ = PendingAction::None;
         bool randomColor_ = false;
         bool scenePathLinked_ = false;

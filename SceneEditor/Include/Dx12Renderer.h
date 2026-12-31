@@ -119,6 +119,7 @@ namespace scene_editor
         Microsoft::WRL::ComPtr<ID3D12PipelineState> shadowPipeline_;
         std::optional<Scene::Snapshot> shadowScene_;
         float shadowFar_ = 1.0f;
+        glm::mat4 directionalShadow_{1.0f};
         bool shadowPass_ = false;
         RasterCapture planeCapture_;
         RasterCapture cubeCapture_;

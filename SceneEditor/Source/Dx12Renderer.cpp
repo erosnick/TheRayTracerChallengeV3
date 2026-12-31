@@ -1,4 +1,5 @@
 #include "Dx12Renderer.h"
+#include "RenderLog.h"
 #include "ShaderFiles.h"
 #include "PointShadows.h"
 
@@ -42,9 +43,10 @@ namespace scene_editor
             glm::vec4 forward;
             glm::vec4 right;
             glm::vec4 up;
-            glm::vec4 viewport;
+            glm::vec4 viewport; // 像平面半宽、半高、对象数、弹射上限。
             glm::vec4 light;
             glm::vec4 intensity;
+            glm::vec4 lightDirection;
             glm::vec4 background;
             glm::vec4 iblData;
             glm::vec4 iblRotation;
@@ -91,6 +93,8 @@ namespace scene_editor
             glm::mat4 reflectionViewProjection;
             glm::vec4 optical;
             glm::vec4 clipPlane;
+            glm::vec4 lightDirection;
+            glm::mat4 directionalShadow;
         };
         static_assert(sizeof(RasterConstantsGpu) <= kRasterBufferSize);
 
@@ -270,7 +274,7 @@ namespace scene_editor
         std::string error;
         if (!CreateTarget(width, height, error))
         {
-            if (!error.empty()) { OutputDebugStringA((error + "\n").c_str()); }
+            if (!error.empty()) { ReportRenderError(error); }
             ReleaseTarget();
         }
     }
@@ -290,7 +294,7 @@ namespace scene_editor
             std::string error;
             if (!CreatePipeline(error))
             {
-                OutputDebugStringA(("DX12 Raster Shader reload failed: " + error + "\n").c_str());
+                ReportRenderError("DX12 Raster Shader reload failed: " + error);
             }
         }
         if (rayTracing_ && shader_files::Changed(L"DX12/RayTrace.hlsl", rayStamp_))
@@ -298,7 +302,7 @@ namespace scene_editor
             std::string error;
             if (!CreateRayPipeline(error))
             {
-                OutputDebugStringA(("DXR Shader reload failed: " + error + "\n").c_str());
+                ReportRenderError("DXR Shader reload failed: " + error);
             }
         }
 #endif
@@ -306,7 +310,7 @@ namespace scene_editor
         std::string iblError;
         if (!UploadIbl(scene.GetEnvironment(), iblError))
         {
-            OutputDebugStringA(("DX12 IBL load failed: " + iblError + "\n").c_str());
+            ReportRenderError("DX12 IBL load failed: " + iblError);
         }
 
         // 一个后端同时支持图形 PSO 和 DXR 两条路径，输出接口保持一致。
@@ -884,7 +888,14 @@ namespace scene_editor
         }
         shadowFar_ = ShadowFar(scene);
         const auto projection = glm::perspective(glm::radians(90.0f), 1.0f, kShadowNear, shadowFar_);
-        const auto views = ShadowViews(scene.Light().Position());
+        auto views = ShadowViews(scene.Light().Position());
+        const bool directional = scene.Light().Type() == LightType::Directional;
+        if (directional)
+        {
+            directionalShadow_ = DirectionalShadow(scene);
+            views[0] = glm::mat4(1.0f);
+        }
+        const auto& shadowProjection = directional ? directionalShadow_ : projection;
         const auto writable = Transition(shadowMap_.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
             D3D12_RESOURCE_STATE_DEPTH_WRITE);
         commandList_->ResourceBarrier(1, &writable);
@@ -899,7 +910,7 @@ namespace scene_editor
         auto dsv = shadowDsvHeap_->GetCPUDescriptorHandleForHeapStart();
         const auto stride = device_->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_DSV);
         shadowPass_ = true;
-        for (int face = 0; face < kShadowFaces; ++face)
+        for (int face = 0; face < (directional ? 1 : kShadowFaces); ++face)
         {
             commandList_->ClearDepthStencilView(dsv, D3D12_CLEAR_FLAG_DEPTH, 1.0f, 0, 0, nullptr);
             commandList_->OMSetRenderTargets(0, nullptr, FALSE, &dsv);
@@ -909,7 +920,7 @@ namespace scene_editor
                 {
                     continue;
                 }
-                DrawObject(object, scene, camera, views[face], projection);
+                DrawObject(object, scene, camera, views[face], shadowProjection);
             }
             dsv.ptr += stride;
         }
@@ -1894,9 +1905,10 @@ namespace scene_editor
         const auto objectCount = std::count_if(scene.Objects().begin(), scene.Objects().end(),
             [](const SceneObject& object) { return object.Visible(); });
         constants.viewport = glm::vec4(halfWidth, halfHeight,
-            static_cast<float>(objectCount), 0.0f);
-        constants.light = glm::vec4(scene.Light().Position(), 1.0f);
-        constants.intensity = glm::vec4(scene.Light().Intensity(), 1.0f);
+            static_cast<float>(objectCount), static_cast<float>(scene.RayBounces()));
+        constants.light = scene.Light().PositionData();
+        constants.intensity = scene.Light().IntensityData();
+        constants.lightDirection = scene.Light().DirectionData();
         constants.background = glm::vec4(kCornflowerBlue[0], kCornflowerBlue[1],
             kCornflowerBlue[2], 1.0f);
         constants.iblData = glm::vec4(iblData_ && scene.GetEnvironment().Enabled() ? 1.0f : 0.0f,
@@ -2045,8 +2057,8 @@ namespace scene_editor
                 material.Shininess()),
             glm::vec4(material.PbrEnabled() ? 1.0f : 0.0f, material.Metallic(),
                 material.Roughness(), 0.0f),
-            glm::vec4(scene.Light().Position(), 1.0f),
-            glm::vec4(scene.Light().Intensity(), 1.0f),
+            scene.Light().PositionData(),
+            scene.Light().IntensityData(),
             glm::vec4(camera.Position(), 0.0f),
             glm::inverse(pattern.GetTransform().Matrix()),
             pattern.GetTransform().Matrix(),
@@ -2074,6 +2086,8 @@ namespace scene_editor
             planeReflection ? 1.0f : 0.0f, cubeReflection ? 1.0f : 0.0f,
             capturePass_ ? 1.0f : 0.0f);
         values.clipPlane = clipPlane_;
+        values.lightDirection = scene.Light().DirectionData();
+        values.directionalShadow = directionalShadow_;
 
         std::array<std::uint8_t, kRasterBufferSize> bytes{};
         std::memcpy(bytes.data(), &values, sizeof(values));

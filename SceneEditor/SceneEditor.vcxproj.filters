@@ -84,6 +84,8 @@
     <ClInclude Include="Include/SceneTypes.h"><Filter>Header</Filter></ClInclude>
     <ClInclude Include="Include/VulkanRenderer.h"><Filter>Header</Filter></ClInclude>
     <ClInclude Include="Include/Environment.h"><Filter>Header</Filter></ClInclude>
+    <ClInclude Include="Include/Lighting.h"><Filter>Header</Filter></ClInclude>
+    <ClInclude Include="Include/RenderLog.h"><Filter>Header</Filter></ClInclude>
     <ClInclude Include="../ThirdParty/tinyexr/tinyexr.h"><Filter>ThirdParty\TinyEXR</Filter></ClInclude>
     <ClInclude Include="Include/SceneYaml.h"><Filter>Header</Filter></ClInclude>
     <ClInclude Include="Include/Renderer.h"><Filter>Header</Filter></ClInclude>

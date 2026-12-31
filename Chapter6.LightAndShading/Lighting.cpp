@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 namespace raytracer
 {
@@ -37,7 +38,7 @@ Color fresnel(double viewDotHalf, const Color& baseColor, double metallic)
 }
 
 Color pbrLighting(const Material& material, const PointLight& light,
-                  const Color& baseColor, const Tuple& position,
+                  const Color& baseColor, const Tuple& lightVector,
                   const Tuple& eyeVector, const Tuple& normalVector,
                   double visibility)
 {
@@ -48,7 +49,6 @@ Color pbrLighting(const Material& material, const PointLight& light,
     const double normalDotView = std::max(dot(normalVector, eyeVector), 0.0);
     Color result = baseColor * light.intensity() * material.ambient();
 
-    const Tuple lightVector = normalize(light.position() - position);
     const double normalDotLight = std::max(dot(normalVector, lightVector), 0.0);
     if (normalDotLight <= 0.0 || visibility <= 0.0)
     {
@@ -70,6 +70,44 @@ Color pbrLighting(const Material& material, const PointLight& light,
 }
 }
 
+PointLight::PointLight(const Tuple& position, const Color& intensity, LightType type,
+                       const Tuple& direction, double inner, double outer)
+    : position_(position), intensity_(intensity), type_(type),
+      innerCosine_(std::cos(inner * kPi / 180.0)), outerCosine_(std::cos(outer * kPi / 180.0))
+{
+    const double length = magnitude(direction);
+    if (std::isfinite(length) && length > 0.0)
+    {
+        direction_ = direction / length;
+    }
+}
+
+LightSample PointLight::sample(const Tuple& from) const
+{
+    if (type_ == LightType::Directional)
+    {
+        return {-direction_, std::numeric_limits<double>::infinity(), 1.0};
+    }
+
+    const auto delta = position_ - from;
+    const double distance = magnitude(delta);
+    if (distance <= 0.0)
+    {
+        return {vector(0, 0, 0), 0.0, 0.0};
+    }
+
+    const auto toLight = delta / distance;
+    if (type_ != LightType::Spot)
+    {
+        return {toLight, distance, 1.0};
+    }
+
+    // 与 GPU 的 smoothstep 一致，锥外保留材质环境光。
+    const double t = std::clamp((dot(-toLight, direction_) - outerCosine_)
+        / (innerCosine_ - outerCosine_), 0.0, 1.0);
+    return {toLight, distance, t * t * (3.0 - 2.0 * t)};
+}
+
 Color lighting(const Material& material, const PointLight& light, const Tuple& position,
                const Tuple& eyeVector, const Tuple& normalVector, bool inShadow,
                const Shape* object)
@@ -83,20 +121,21 @@ Color lightingWithVisibility(const Material& material, const PointLight& light,
                              const Tuple& normalVector, double visibility,
                              const Shape* object)
 {
-    visibility = std::clamp(visibility, 0.0, 1.0);
+    const auto sample = light.sample(position);
+    visibility = std::clamp(visibility, 0.0, 1.0) * sample.cone;
     const Color surfaceColor = object ? material.colorAt(*object, position)
                                       : material.colorAt(position);
 
     if (material.pbrEnabled())
     {
-        return pbrLighting(material, light, surfaceColor, position, eyeVector,
+        return pbrLighting(material, light, surfaceColor, sample.direction, eyeVector,
                            normalVector, visibility);
     }
 
     const Color effectiveColor = surfaceColor * light.intensity();
     const Color ambient = effectiveColor * material.ambient();
 
-    const Tuple lightVector = normalize(light.position() - position);
+    const auto& lightVector = sample.direction;
     const double lightDotNormal = dot(lightVector, normalVector);
 
     if (lightDotNormal < 0.0)

@@ -2,9 +2,10 @@
 in vec3 vWorldPosition;
 uniform vec3 uLight;
 uniform float uShadowFar;
+uniform bool uDirectional;
 
 void main()
 {
-    // 六个面统一保存归一化灯光距离，主 Pass 使用同一距离比较。
-    gl_FragDepth = length(vWorldPosition - uLight) / uShadowFar;
+    // 方向光使用正交深度。点光源和聚光灯使用归一化径向深度。
+    gl_FragDepth = uDirectional ? gl_FragCoord.z : length(vWorldPosition - uLight) / uShadowFar;
 }

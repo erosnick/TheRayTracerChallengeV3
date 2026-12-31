@@ -30,14 +30,13 @@ double ShadowWorld::lightVisibility(const Tuple& point) const
         return 1.0;
     }
 
-    const Tuple toLight = light()->position() - point;
-    const double distance = magnitude(toLight);
-    if (distance <= 0.0)
+    const auto sample = light()->sample(point);
+    if (sample.cone <= 0.0)
     {
         return 1.0;
     }
 
-    const Ray ray(point, toLight / distance);
+    const Ray ray(point, sample.direction);
     double visibility = 1.0;
     const auto intersections = intersect(ray);
     for (const auto& intersection : intersections)
@@ -46,7 +45,7 @@ double ShadowWorld::lightVisibility(const Tuple& point) const
         {
             continue;
         }
-        if (intersection.t() >= distance)
+        if (intersection.t() >= sample.distance)
         {
             break;
         }

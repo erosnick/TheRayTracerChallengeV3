@@ -32,7 +32,7 @@ namespace
 
 using namespace raytracer;
 
-void render(const Camera& camera, const ShadowWorld& world, bool multithreaded)
+void render(const Camera& camera, const ShadowWorld& world, bool multithreaded, int rayBounces)
 {
 	Canvas canvas(camera.horizontalSize(), camera.verticalSize());
 	const auto start = std::chrono::steady_clock::now();
@@ -42,7 +42,7 @@ void render(const Camera& camera, const ShadowWorld& world, bool multithreaded)
 		{
 			for (std::size_t x = 0; x < camera.horizontalSize(); ++x)
 			{
-				canvas.writePixel(x, y, world.colorAt(camera.rayForPixel(x, y)));
+				canvas.writePixel(x, y, world.colorAt(camera.rayForPixel(x, y), rayBounces));
 			}
 		};
 
@@ -127,6 +127,6 @@ int main(int argc, char* argv[])
 	}
 
 	LoadedScene scene = loadScene(scenePath, true);
-	render(*scene.camera, scene.world, multithreaded);
+	render(*scene.camera, scene.world, multithreaded, scene.rayBounces);
 	return 0;
 }

@@ -54,6 +54,84 @@ namespace scene_editor
         constexpr std::size_t kMaxFileBytes = 512ULL * 1024 * 1024;
         constexpr std::size_t kMaxPixels = 64ULL * 1024 * 1024;
 
+        constexpr std::array kMapSizes{kSkySize, kDiffuseSize, kSpecularSize, kLutSize};
+        constexpr int kSpecularMap = 2;
+        constexpr int kBrdfMap = 3;
+        constexpr std::uint64_t kCacheVersion = 1;
+        constexpr std::uint64_t kHashOffset = 14695981039346656037ULL;
+        constexpr std::uint64_t kHashPrime = 1099511628211ULL;
+
+        struct CacheFile
+        {
+            std::filesystem::path path;
+            std::u8string source;
+            std::array<std::uint64_t, 4> stamp{};
+        };
+
+        CacheFile FindCache(const std::filesystem::path& file)
+        {
+            std::error_code status;
+            const auto modified = std::filesystem::last_write_time(file, status);
+            if (status)
+            {
+                return {};
+            }
+
+            const auto bytes = std::filesystem::file_size(file, status);
+            if (status || bytes > kMaxFileBytes)
+            {
+                return {};
+            }
+
+            const auto absolute = std::filesystem::weakly_canonical(file, status);
+            if (status)
+            {
+                return {};
+            }
+
+            constexpr wchar_t kCacheRoot[] = L"LOCALAPPDATA";
+            const DWORD capacity = GetEnvironmentVariableW(kCacheRoot, nullptr, 0);
+            if (capacity == 0)
+            {
+                return {};
+            }
+
+            std::wstring local(capacity, L'\0');
+            const DWORD length = GetEnvironmentVariableW(kCacheRoot, local.data(), capacity);
+            if (length == 0 || length >= capacity)
+            {
+                return {};
+            }
+
+            local.resize(length);
+            auto source = absolute.generic_u8string();
+            // 同名 EXR 可来自不同目录，使用规范路径区分缓存。
+            std::uint64_t hash = kHashOffset;
+            for (const auto value : source)
+            {
+                hash = (hash ^ value) * kHashPrime;
+            }
+
+            return {std::filesystem::path(local) / L"TheRayTracerChallenge" / L"IblCache"
+                / (std::to_wstring(hash) + L".bin"), source,
+                {kCacheVersion, bytes, static_cast<std::uint64_t>(modified.time_since_epoch().count()),
+                    source.size()}};
+        }
+
+        bool CheckStamp(std::istream& stream, const CacheFile& cache)
+        {
+            decltype(CacheFile::stamp) stamp{};
+            stream.read(reinterpret_cast<char*>(stamp.data()), sizeof(stamp));
+            if (!stream || stamp != cache.stamp)
+            {
+                return false;
+            }
+
+            std::u8string source(cache.source.size(), u8'\0');
+            stream.read(reinterpret_cast<char*>(source.data()), source.size());
+            return stream && source == cache.source;
+        }
+
         glm::vec2 Hammersley(unsigned index)
         {
             unsigned bits = index;
@@ -216,19 +294,78 @@ namespace scene_editor
         {
             return cached;
         }
+        const auto file = FilePath(path);
+        const auto cache = FindCache(file);
         auto data = std::make_shared<IblData>();
-        if (!data->Build(path, error))
+        std::ifstream input(cache.path, std::ios::binary);
+        if (!CheckStamp(input, cache) || !data->ReadCache(input))
         {
-            return {};
+            input.close();
+            if (!data->Build(file, error))
+            {
+                return {};
+            }
+
+            // 临时文件写完后替换缓存。多进程读取时只会看到完整版本。
+            if (!cache.path.empty() && FindCache(file).stamp == cache.stamp)
+            {
+                std::error_code status;
+                std::filesystem::create_directories(cache.path.parent_path(), status);
+                auto temporary = cache.path;
+                temporary += std::to_wstring(GetCurrentProcessId()) + L".tmp";
+                std::ofstream output(temporary, std::ios::binary | std::ios::trunc);
+                output.write(reinterpret_cast<const char*>(cache.stamp.data()), sizeof(cache.stamp));
+                output.write(reinterpret_cast<const char*>(cache.source.data()), cache.source.size());
+                data->WriteCache(output);
+                output.close();
+                if (!output || !MoveFileExW(temporary.c_str(), cache.path.c_str(), MOVEFILE_REPLACE_EXISTING))
+                {
+                    std::filesystem::remove(temporary, status);
+                }
+            }
         }
         cachedPath = path;
         cached = data;
         return data;
     }
 
-    bool IblData::Build(const std::string& path, std::string& error)
+    bool IblData::ReadCache(std::istream& stream)
     {
-        const auto file = FilePath(path);
+        static_assert(sizeof(glm::vec4) == 4 * sizeof(float));
+        for (int index = 0; index < kIblTextures; ++index)
+        {
+            auto& map = maps_[index];
+            map.size_ = kMapSizes[index];
+            map.faces_ = index == kBrdfMap ? 1 : kIblFaces;
+            map.pixels_.resize(index == kSpecularMap ? kSpecularLevels : 1);
+            for (int level = 0; level < map.Levels(); ++level)
+            {
+                const int size = map.Size(level);
+                auto& pixels = map.pixels_[level];
+                pixels.resize(std::size_t(size) * size * map.faces_);
+                stream.read(reinterpret_cast<char*>(pixels.data()), pixels.size() * sizeof(glm::vec4));
+                if (!stream)
+                {
+                    return false;
+                }
+            }
+        }
+        return stream.peek() == std::char_traits<char>::eof();
+    }
+
+    void IblData::WriteCache(std::ostream& stream) const
+    {
+        for (const auto& map : maps_)
+        {
+            for (const auto& pixels : map.pixels_)
+            {
+                stream.write(reinterpret_cast<const char*>(pixels.data()), pixels.size() * sizeof(glm::vec4));
+            }
+        }
+    }
+
+    bool IblData::Build(const std::filesystem::path& file, std::string& error)
+    {
         std::error_code status;
         const auto bytes = std::filesystem::file_size(file, status);
         if (status || bytes > kMaxFileBytes)
@@ -315,13 +452,13 @@ namespace scene_editor
             return glm::mix(SampleEquirect(pyramid[low], std::max(1,w >> low), std::max(1,h >> low), uv),
                 SampleEquirect(pyramid[high], std::max(1,w >> high), std::max(1,h >> high), uv), lod - low);
         };
-        const int sizes[] = {kSkySize, kDiffuseSize, kSpecularSize, kLutSize};
         for (int mapIndex = 0; mapIndex < kIblTextures; ++mapIndex)
         {
             auto& map = maps_[mapIndex];
-            map.size_ = sizes[mapIndex];
-            map.faces_ = mapIndex == 3 ? 1 : kIblFaces;
-            const int levels = mapIndex == 2 ? kSpecularLevels : 1;
+            map.size_ = kMapSizes[mapIndex];
+            map.faces_ = mapIndex == kBrdfMap ? 1 : kIblFaces;
+            map.pixels_.clear();
+            const int levels = mapIndex == kSpecularMap ? kSpecularLevels : 1;
             for (int level = 0; level < levels; ++level)
             {
                 const int size = map.Size(level);

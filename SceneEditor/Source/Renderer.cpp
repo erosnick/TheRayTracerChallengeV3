@@ -1,4 +1,5 @@
 #include "Renderer.h"
+#include "RenderLog.h"
 #include "ShaderFiles.h"
 #include "PointShadows.h"
 
@@ -109,7 +110,7 @@ namespace scene_editor
             std::string error;
             if (!CreateShader(error))
             {
-                OutputDebugStringA(("OpenGL Shader reload failed: " + error + "\n").c_str());
+                ReportRenderError("OpenGL Shader reload failed: " + error);
             }
         }
         const bool shadowChanged = shader_files::Changed(L"OpenGL/Shadow.frag", shadowStamp_);
@@ -118,7 +119,7 @@ namespace scene_editor
             std::string error;
             if (!CreateShadowShader(error))
             {
-                OutputDebugStringA(("Shadow reload failed: " + error + "\n").c_str());
+                ReportRenderError("Shadow reload failed: " + error);
             }
         }
 #endif
@@ -221,6 +222,11 @@ namespace scene_editor
         glUniform1f(shadowNearLocation_, kShadowNear);
         glUniform3fv(lightLocation_, 1, &scene.Light().Position().x);
         glUniform3fv(intensityLocation_, 1, &scene.Light().Intensity().x);
+        const auto lightDirection = scene.Light().DirectionData();
+        glUniform4fv(lightDirectionLocation_, 1, &lightDirection.x);
+        glUniform1i(lightTypeLocation_, static_cast<int>(scene.Light().Type()));
+        glUniform1f(innerConeLocation_, scene.Light().IntensityData().w);
+        glUniformMatrix4fv(directionalShadowLocation_, 1, GL_FALSE, &directionalShadow_[0][0]);
         glUniformMatrix4fv(reflectionViewProjectionLocation_, 1, GL_FALSE, &reflectionViewProjection[0][0]);
         glUniform1i(reflectionTextureLocation_, 0);
         glUniform1i(cubeReflectionTextureLocation_, 1);
@@ -633,6 +639,10 @@ namespace scene_editor
         selectedLocation_ = glGetUniformLocation(candidate, "uSelected");
         lightLocation_ = glGetUniformLocation(candidate, "uLight");
         intensityLocation_ = glGetUniformLocation(candidate, "uIntensity");
+        lightDirectionLocation_ = glGetUniformLocation(candidate, "uLightDirection");
+        lightTypeLocation_ = glGetUniformLocation(candidate, "uLightType");
+        innerConeLocation_ = glGetUniformLocation(candidate, "uInnerCone");
+        directionalShadowLocation_ = glGetUniformLocation(candidate, "uDirectionalShadow");
         eyeLocation_ = glGetUniformLocation(candidate, "uEye");
         materialLocation_ = glGetUniformLocation(candidate, "uMaterial");
         pbrLocation_ = glGetUniformLocation(candidate, "uPbr");
@@ -712,6 +722,7 @@ namespace scene_editor
         const auto data = IblData::Load(environment.Path(), error);
         if (!data)
         {
+            ReportRenderError("OpenGL Raster HDRI - " + error);
             return false;
         }
         if (data != iblData_)
@@ -864,7 +875,14 @@ namespace scene_editor
         shadowFar_ = ShadowFar(scene);
         const auto projection = glm::perspective(glm::radians(kCubeFieldOfView),
             1.0f, kShadowNear, shadowFar_);
-        const auto views = ShadowViews(scene.Light().Position());
+        auto views = ShadowViews(scene.Light().Position());
+        const bool directional = scene.Light().Type() == LightType::Directional;
+        if (directional)
+        {
+            directionalShadow_ = DirectionalShadow(scene);
+            views[0] = glm::mat4(1.0f);
+        }
+        const auto& shadowProjection = directional ? directionalShadow_ : projection;
         glEnable(GL_DEPTH_TEST);
         glDepthFunc(GL_LESS);
         glDepthMask(GL_TRUE);
@@ -872,10 +890,12 @@ namespace scene_editor
         glUseProgram(shadowProgram_);
         glUniform3fv(glGetUniformLocation(shadowProgram_, "uLight"), 1, &scene.Light().Position().x);
         glUniform1f(glGetUniformLocation(shadowProgram_, "uShadowFar"), shadowFar_);
-        glUniformMatrix4fv(glGetUniformLocation(shadowProgram_, "uProjection"), 1, GL_FALSE, &projection[0][0]);
+        glUniform1i(glGetUniformLocation(shadowProgram_, "uDirectional"), directional);
+        glUniformMatrix4fv(glGetUniformLocation(shadowProgram_, "uProjection"),
+            1, GL_FALSE, &shadowProjection[0][0]);
         glBindFramebuffer(GL_FRAMEBUFFER, shadowFramebuffer_);
         glViewport(0, 0, kShadowSize, kShadowSize);
-        for (int face = 0; face < kShadowFaces; ++face)
+        for (int face = 0; face < (directional ? 1 : kShadowFaces); ++face)
         {
             glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT,
                 GL_TEXTURE_CUBE_MAP_POSITIVE_X + face, shadowTexture_, 0);

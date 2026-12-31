@@ -42,8 +42,11 @@ uniform vec3 uRight;
 uniform vec3 uUp;
 uniform float uHalfWidth;
 uniform float uHalfHeight;
-uniform vec3 uLightPosition;
-uniform vec3 uLightIntensity;
+// w 编码灯光类型与内外锥余弦，见 SceneLight。
+uniform vec4 uLightPosition;
+uniform vec4 uLightIntensity;
+uniform vec4 uLightDirection;
+uniform int uRayBounces;
 uniform vec3 uBackgroundColor;
 uniform int uObjectCount;
 uniform vec4 uIblData;
@@ -64,6 +67,9 @@ const int kCheckers = 4;
 const float kRayEpsilon = 0.0001;
 const float kGamma = 2.2;
 const int kMaxShadowLayers = 16;
+const float kDirectionalLight = 1.0;
+const float kSpotLight = 2.0;
+const float kRayLimit = 1e30;
 const int kPermutation[256] = int[256](151,160,137,91,90,15,131,13,201,95,96,53,194,233,7,225,
     140,36,103,30,69,142,8,99,37,240,21,10,23,190,6,148,247,120,234,75,0,26,197,62,
     94,252,219,203,117,35,11,32,57,177,33,88,237,149,56,87,174,20,125,136,171,168,
@@ -343,7 +349,7 @@ vec3 pbrColor(ObjectData object, vec3 baseColor, vec3 normal, vec3 eye,
     const float roughness = clamp(object.pbr.z, 0.04, 1.0);
     const float normalDotView = max(dot(normal, eye), 0.0);
     const float normalDotLight = max(dot(normal, light), 0.0);
-    vec3 result = baseColor * uLightIntensity * object.material.x;
+    vec3 result = baseColor * uLightIntensity.xyz * object.material.x;
     if (normalDotLight <= 0.0 || visibility <= 0.0)
     {
         return result;
@@ -366,7 +372,7 @@ vec3 pbrColor(ObjectData object, vec3 baseColor, vec3 normal, vec3 eye,
     const float lightGeometry = normalDotLight / (normalDotLight * (1.0 - k) + k);
     const vec3 specular = fresnel * distribution * viewGeometry * lightGeometry
         / max(4.0 * normalDotView * normalDotLight, 0.000001);
-    return result + (diffuse + specular) * uLightIntensity
+    return result + (diffuse + specular) * uLightIntensity.xyz
         * normalDotLight * visibility;
 }
 
@@ -399,17 +405,22 @@ vec3 shade(Hit hit, vec3 rayDirection)
     ObjectData object = objects[hit.objectIndex];
     vec3 baseColor = object.type.y == 0 ? object.color.rgb : patternAt(object, hit.position);
     vec3 eye = normalize(-rayDirection);
-    vec3 effectiveColor = baseColor * uLightIntensity;
+    vec3 effectiveColor = baseColor * uLightIntensity.xyz;
     vec3 color = effectiveColor * object.material.x;
-    vec3 toLight = uLightPosition - hit.position;
-    float lightDistance = length(toLight);
+    // 平行光向光源反向发射，点光与聚光的阴影止于灯位置。
+    bool directional = uLightPosition.w == kDirectionalLight;
+    vec3 toLight = uLightPosition.xyz - hit.position;
+    float lightDistance = directional ? kRayLimit : length(toLight);
     if (lightDistance > kRayEpsilon)
     {
-        vec3 lightDirection = toLight / lightDistance;
+        vec3 lightDirection = directional ? -uLightDirection.xyz : toLight / lightDistance;
+        float cone = uLightPosition.w == kSpotLight
+            ? smoothstep(uLightDirection.w, uLightIntensity.w, dot(-lightDirection, uLightDirection.xyz))
+            : 1.0;
         float diffuseFactor = dot(hit.normal, lightDirection);
-        if (diffuseFactor > 0.0)
+        if (diffuseFactor > 0.0 && cone > 0.0)
         {
-            float visibility = lightVisibility(hit.position, hit.normal, lightDirection, lightDistance);
+            float visibility = cone * lightVisibility(hit.position, hit.normal, lightDirection, lightDistance);
             vec3 reflectedLight = reflect(-lightDirection, hit.normal);
             float specularFactor = pow(max(dot(reflectedLight, eye), 0.0),
                 max(object.material.w, 0.001));
@@ -421,7 +432,7 @@ vec3 shade(Hit hit, vec3 rayDirection)
             else
             {
                 color += effectiveColor * object.material.y * diffuseFactor * visibility;
-                color += uLightIntensity * object.material.z * specularFactor * visibility;
+                color += uLightIntensity.xyz * object.material.z * specularFactor * visibility;
             }
         }
     }
@@ -471,7 +482,6 @@ void main()
     vec3 direction = normalize(uForward
         + uRight * screen.x * uHalfWidth
         + uUp * screen.y * uHalfHeight);
-    const int kMaxDepth = 5;
     const int kMaxPaths = 64;
     Path paths[kMaxPaths];
     int pathCount = 1;
@@ -482,7 +492,7 @@ void main()
     {
         Path path = paths[--pathCount];
         Hit hit;
-        if (!findHit(path.origin, path.direction, 1e30, hit))
+        if (!findHit(path.origin, path.direction, kRayLimit, hit))
         {
             const vec3 background = uIblData.x > 0.5 && uIblData.y > 0.5
                 ? texture(uIblSky, rotateEnvironment(path.direction)).rgb
@@ -515,7 +525,7 @@ void main()
         const float surfaceWeight = object.pbr.x > 0.5
             ? max(0.0, 1.0 - reflectionWeight - refractionWeight) : 1.0;
         color += path.throughput * shade(hit, path.direction) * surfaceWeight;
-        if (path.depth >= kMaxDepth)
+        if (path.depth >= uRayBounces)
         {
             continue;
         }

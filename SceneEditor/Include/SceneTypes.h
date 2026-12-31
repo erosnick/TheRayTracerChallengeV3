@@ -4,6 +4,7 @@
 
 #include "../../ModelImport/Model.h"
 #include "Environment.h"
+#include "Lighting.h"
 #include <array>
 #include <cstdint>
 #include <string>
@@ -126,22 +127,6 @@ namespace scene_editor
         SurfacePattern pattern_;
     };
 
-    class PointLight
-    {
-    public:
-        glm::vec3& Position();
-        glm::vec3& Intensity();
-        const glm::vec3& Position() const;
-        const glm::vec3& Intensity() const;
-        bool& RasterShadows();
-        bool RasterShadows() const;
-
-    private:
-        glm::vec3 position_{-6.0f, 9.0f, 6.0f};
-        glm::vec3 intensity_{1.0f};
-        bool rasterShadows_ = true;
-    };
-
     struct ObjMeshData;
 
     class SceneObject
@@ -231,10 +216,9 @@ namespace scene_editor
             std::vector<SceneObject> objects_;
             std::uint64_t selectedId_ = 0;
             std::uint64_t nextId_ = 1;
-            glm::vec3 lightPosition_{0.0f};
-            glm::vec3 lightIntensity_{1.0f};
+            SceneLight light_;
+            int rayBounces_ = kDefaultBounces;
             bool lightSelected_ = false;
-            bool rasterShadows_ = true;
             Environment environment_;
         };
 
@@ -256,8 +240,10 @@ namespace scene_editor
         bool LightSelected() const;
         void SelectLight();
         void ClearSelection();
-        PointLight& Light();
-        const PointLight& Light() const;
+        SceneLight& Light();
+        const SceneLight& Light() const;
+        int RayBounces() const { return rayBounces_; }
+        void SetRayBounces(int count) { rayBounces_ = std::clamp(count, kMinBounces, kMaxBounces); }
         Environment& GetEnvironment() { return environment_; }
         const Environment& GetEnvironment() const { return environment_; }
 
@@ -266,7 +252,8 @@ namespace scene_editor
         std::string NextName(ObjectType type) const;
 
         std::vector<SceneObject> objects_;
-        PointLight light_;
+        SceneLight light_;
+        int rayBounces_ = kDefaultBounces;
         Environment environment_;
         std::uint64_t selectedId_ = 0;
         std::uint64_t nextId_ = 1;

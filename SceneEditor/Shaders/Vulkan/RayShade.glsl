@@ -107,15 +107,20 @@ vec3 shade(Hit hit, vec3 rayDirection)
     vec3 baseColor = object.type.y == 0 ? object.color.rgb : patternAt(object, hit.position);
     vec3 effectiveColor = baseColor * sceneData.lightIntensity.xyz;
     vec3 color = effectiveColor * object.material.x;
+    // 平行光向光源反向发射，点光与聚光的阴影止于灯位置。
+    bool directional = sceneData.lightPosition.w == kDirectionalLight;
     vec3 toLight = sceneData.lightPosition.xyz - hit.position;
-    float lightDistance = length(toLight);
+    float lightDistance = directional ? kRayLimit : length(toLight);
     if (lightDistance > kRayEpsilon)
     {
-        vec3 lightDirection = toLight / lightDistance;
+        vec3 lightDirection = directional ? -sceneData.lightDirection.xyz : toLight / lightDistance;
+        float cone = sceneData.lightPosition.w == kSpotLight
+            ? smoothstep(sceneData.lightDirection.w, sceneData.lightIntensity.w, dot(-lightDirection, sceneData.lightDirection.xyz))
+            : 1.0;
         float diffuseFactor = dot(hit.normal, lightDirection);
-        if (diffuseFactor > 0.0)
+        if (diffuseFactor > 0.0 && cone > 0.0)
         {
-            float visibility = lightVisibility(hit.position, hit.normal, lightDirection, lightDistance);
+            float visibility = cone * lightVisibility(hit.position, hit.normal, lightDirection, lightDistance);
             vec3 eye = -rayDirection;
             vec3 reflectedLight = reflect(-lightDirection, hit.normal);
             float specularFactor = pow(max(dot(reflectedLight, eye), 0.0),

@@ -456,6 +456,11 @@ namespace scene_editor
             view["from"] = Vector(camera.Position());
             view["to"] = Vector(camera.Target());
             view["up"] = Vector(camera.Up());
+            root[kRayBouncesKey] = scene.RayBounces();
+            root["light"]["type"] = std::string(kLightNames[static_cast<int>(scene.Light().Type())]);
+            root["light"]["direction"] = Vector(scene.Light().Direction());
+            root["light"]["inner_cone"] = scene.Light().InnerCone();
+            root["light"]["outer_cone"] = scene.Light().OuterCone();
             root["light"]["position"] = Vector(scene.Light().Position());
             root["light"]["intensity"] = Vector(scene.Light().Intensity());
             root["light"]["raster_shadows"] = scene.Light().RasterShadows();
@@ -522,11 +527,27 @@ namespace scene_editor
             Scene loaded;
             Camera view;
             ReadCamera(root["camera"], view);
+            loaded.SetRayBounces(root[kRayBouncesKey].as<int>(kDefaultBounces));
             if (const auto light = root["light"])
             {
                 Read(light["position"], loaded.Light().Position());
                 Read(light["intensity"], loaded.Light().Intensity());
                 loaded.Light().RasterShadows() = light["raster_shadows"].as<bool>(true);
+                const auto type = light["type"].as<std::string>(std::string(kLightNames[0]));
+                const auto* match = std::find(std::begin(kLightNames), std::end(kLightNames), type);
+                if (match == std::end(kLightNames))
+                {
+                    throw YAML::RepresentationException(light.Mark(), "Invalid light type");
+                }
+                loaded.Light().SetType(static_cast<LightType>(match - kLightNames));
+                auto direction = loaded.Light().Direction();
+                Read(light["direction"], direction);
+                loaded.Light().SetDirection(direction);
+                float inner = loaded.Light().InnerCone();
+                float outer = loaded.Light().OuterCone();
+                Read(light["inner_cone"], inner);
+                Read(light["outer_cone"], outer);
+                loaded.Light().SetCone(inner, outer);
             }
             if (const auto environment = root["environment"])
             {

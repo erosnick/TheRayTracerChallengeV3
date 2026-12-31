@@ -11,6 +11,8 @@ layout(set = 0, binding = 6) uniform samplerCube iblSpecular;
 layout(set = 0, binding = 7) uniform sampler2D iblBrdf;
 
 const float kShadowPass = 1.0;
+const float kDirectionalLight = 1.0;
+const float kSpotLight = 2.0;
 const float kCapturePass = 2.0;
 const float kClipEpsilon = 0.001;
 const float kGamma = 2.2;
@@ -192,6 +194,42 @@ vec3 shadowWeights(float fraction)
 }
 
 // 每个 PCF 样本与接收三角形的切平面比较，只保留浮点误差偏移。
+// 正交深度写在 Cubemap 的 +X 面，PCF 按接收平面修正样本深度。
+float directionalVisibility(vec3 point, vec3 normal)
+{
+    const float kDepthBias = 0.00004;
+    vec3 ndc = (drawData.directionalShadow * vec4(point, 1.0)).xyz;
+    if (any(greaterThan(abs(ndc), vec3(1.0))))
+    {
+        return 1.0;
+    }
+
+    mat3 rows = transpose(mat3(drawData.directionalShadow));
+    vec3 projectedNormal;
+    for (int axis = 0; axis < 3; ++axis)
+    {
+        projectedNormal[axis] = dot(rows[axis], normal) / dot(rows[axis], rows[axis]);
+    }
+    vec2 slope = abs(projectedNormal.z) > 0.00001
+        ? -projectedNormal.xy / projectedNormal.z : vec2(0.0);
+    float texel = drawData.shadow.z;
+    vec2 center = floor((ndc.xy + 1.0) / texel) * texel + 0.5 * texel - 1.0;
+    float visible = 0.0;
+    const int kRadius = 1;
+    for (int y = -kRadius; y <= kRadius; ++y)
+    {
+        for (int x = -kRadius; x <= kRadius; ++x)
+        {
+            vec2 uv = clamp(center + vec2(x, y) * texel, -1.0 + 0.5 * texel, 1.0 - 0.5 * texel);
+            vec3 lookup = vec3(1.0, -uv.y, -uv.x);
+            float depth = unpackDistance(textureLod(shadowMap, lookup, 0.0));
+            float receiver = (ndc.z + dot(slope, uv - ndc.xy)) * 0.5 + 0.5;
+            visible += receiver - kDepthBias <= depth ? 1.0 : 0.0;
+        }
+    }
+    return visible / float((2 * kRadius + 1) * (2 * kRadius + 1));
+}
+
 float shadowVisibility(vec3 point, vec3 normal)
 {
     vec3 receiverNormal = normalize(cross(dFdx(point), dFdy(point)));
@@ -205,6 +243,10 @@ float shadowVisibility(vec3 point, vec3 normal)
     if (!(drawData.shadow.w > 0.5))
     {
         return 1.0;
+    }
+    if (drawData.lightPosition.w == kDirectionalLight)
+    {
+        return directionalVisibility(point, receiverNormal);
     }
     vec3 delta = point - drawData.lightPosition.xyz;
     float distanceToLight = length(delta);
@@ -272,6 +314,11 @@ void main()
     }
     if (drawData.flags.z == kShadowPass)
     {
+        if (drawData.lightPosition.w == kDirectionalLight)
+        {
+            outColor = packDistance(gl_FragCoord.z);
+            return;
+        }
         float distance = length(vWorldPosition - drawData.lightPosition.xyz);
         if (distance <= drawData.shadow.x || distance >= drawData.shadow.y) { discard; }
         outColor = packDistance(distance);
@@ -285,11 +332,15 @@ void main()
     vec3 eye = normalize(drawData.eye.xyz - vWorldPosition);
     vec3 normal = normalize(vWorldNormal);
     normal = faceforward(normal, -eye, normal);
-    vec3 light = normalize(drawData.lightPosition.xyz - vWorldPosition);
+    vec3 light = drawData.lightPosition.w == kDirectionalLight
+        ? -drawData.lightDirection.xyz : normalize(drawData.lightPosition.xyz - vWorldPosition);
+    float cone = drawData.lightPosition.w == kSpotLight
+        ? smoothstep(drawData.lightDirection.w, drawData.intensity.w,
+            dot(drawData.lightDirection.xyz, -light)) : 1.0;
     float diffuse = max(dot(normal, light), 0.0);
     float specular = max(dot(reflect(-light, normal), eye), 0.0);
     vec3 baseColor = drawData.gradient.z < 0.5 ? drawData.color.rgb : patternColor();
-    float visibility = shadowVisibility(vWorldPosition, normal);
+    float visibility = shadowVisibility(vWorldPosition, normal) * cone;
     vec3 color = drawData.pbr.x > 0.5
         ? pbrColor(baseColor, normal, eye, light, visibility)
         : baseColor * (drawData.material.x + drawData.material.y * diffuse * visibility);

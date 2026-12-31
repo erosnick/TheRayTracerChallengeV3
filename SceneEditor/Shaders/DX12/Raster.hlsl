@@ -23,7 +23,12 @@ cbuffer RootConstants : register(b0)
     // optical 的 x/y/z/w 分别是权重、平面开关、Cubemap 开关和捕获通道。
     float4 uOptical;
     float4 uClipPlane;
+    float4 uLightDirection;
+    float4x4 uDirectionalShadow;
 };
+
+static const float kDirectionalLight = 1.0;
+static const float kSpotLight = 2.0;
 
 TextureCube<float> uShadowMap : register(t0);
 TextureCube<float4> uIblSky : register(t1);
@@ -242,6 +247,41 @@ float3 shadowWeights(float fraction)
 }
 
 // 每个 PCF 样本与接收三角形的切平面比较，只保留浮点误差偏移。
+// +X 面保存正交深度。采样坐标按 Cubemap 轴约定换算。
+float DirectionalVisibility(float3 worldPoint, float3 normal)
+{
+    const float kDepthBias = 0.00004;
+    float3 ndc = mul(uDirectionalShadow, float4(worldPoint, 1.0)).xyz;
+    if (any(abs(ndc) > 1.0))
+    {
+        return 1.0;
+    }
+
+    float3x3 rows = (float3x3)uDirectionalShadow;
+    float3 projectedNormal;
+    for (int axis = 0; axis < 3; ++axis)
+    {
+        projectedNormal[axis] = dot(rows[axis], normal) / dot(rows[axis], rows[axis]);
+    }
+    float2 slope = abs(projectedNormal.z) > 0.00001
+        ? -projectedNormal.xy / projectedNormal.z : float2(0.0, 0.0);
+    float texel = 2.0 / uShadow.z;
+    float2 center = floor((ndc.xy + 1.0) / texel) * texel + 0.5 * texel - 1.0;
+    float visible = 0.0;
+    const int kRadius = 1;
+    for (int y = -kRadius; y <= kRadius; ++y)
+    {
+        for (int x = -kRadius; x <= kRadius; ++x)
+        {
+            float2 uv = clamp(center + float2(x, y) * texel, -1.0 + 0.5 * texel, 1.0 - 0.5 * texel);
+            float depth = uShadowMap.SampleLevel(uShadowSampler, float3(1.0, -uv.y, -uv.x), 0);
+            float receiver = (ndc.z + dot(slope, uv - ndc.xy)) * 0.5 + 0.5;
+            visible += receiver - kDepthBias <= depth ? 1.0 : 0.0;
+        }
+    }
+    return visible / float((2 * kRadius + 1) * (2 * kRadius + 1));
+}
+
 float ShadowVisibility(float3 worldPosition, float3 normal)
 {
     float3 receiverNormal = normalize(cross(ddx(worldPosition), ddy(worldPosition)));
@@ -255,6 +295,10 @@ float ShadowVisibility(float3 worldPosition, float3 normal)
     if (!(uShadow.x > 0.5))
     {
         return 1.0;
+    }
+    if (uLightPosition.w == kDirectionalLight)
+    {
+        return DirectionalVisibility(worldPosition, receiverNormal);
     }
     float3 delta = worldPosition - uLightPosition.xyz;
     float distanceToLight = length(delta);
@@ -402,14 +446,17 @@ float4 PSMain(VertexOutput input) : SV_TARGET
     float3 normal = normalize(input.normal);
     float3 eye = normalize(uEye.xyz - input.worldPosition);
     normal = dot(normal, eye) < 0.0 ? -normal : normal;
-    float3 light = normalize(uLightPosition.xyz - input.worldPosition);
+    float3 light = uLightPosition.w == kDirectionalLight
+        ? -uLightDirection.xyz : normalize(uLightPosition.xyz - input.worldPosition);
+    float cone = uLightPosition.w == kSpotLight
+        ? smoothstep(uLightDirection.w, uIntensity.w, dot(uLightDirection.xyz, -light)) : 1.0;
     float diffuse = max(dot(normal, light), 0.0);
     float3 reflected = reflect(-light, normal);
     float specular = pow(max(dot(reflected, eye), 0.0), max(uMaterial.w, 0.001));
     const bool patternEnabled = uPatternData.x > 0.5;
     const bool selected = uColor.w > 0.5;
     const float3 baseColor = patternEnabled ? PatternColor(input.objectPosition) : uColor.rgb;
-    float visibility = ShadowVisibility(input.worldPosition, normal);
+    float visibility = ShadowVisibility(input.worldPosition, normal) * cone;
     float3 color = uPbr.x > 0.5
         ? PbrColor(baseColor, normal, eye, light, visibility)
         : baseColor * (uMaterial.x + uMaterial.y * diffuse * visibility);
@@ -458,8 +505,9 @@ float4 PSMain(VertexOutput input) : SV_TARGET
     return float4(color, 1.0);
 }
 
-// Shadow PSO 只写深度，径向距离与 Cubemap 的方向采样无关。
+// 方向光写投影深度。点光源和聚光灯写径向深度。
 float ShadowPS(VertexOutput input) : SV_DEPTH
 {
-    return length(input.worldPosition - uLightPosition.xyz) / uShadow.y;
+    return uLightPosition.w == kDirectionalLight ? input.position.z
+        : length(input.worldPosition - uLightPosition.xyz) / uShadow.y;
 }

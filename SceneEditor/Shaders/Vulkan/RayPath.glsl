@@ -15,7 +15,6 @@ void main()
     vec3 direction = normalize(sceneData.forward.xyz
         + sceneData.right.xyz * screen.x * sceneData.cameraScale.x
         + sceneData.up.xyz * screen.y * sceneData.cameraScale.y);
-    const int kMaxDepth = 5;
     const int kMaxPaths = 64;
     Path paths[kMaxPaths];
     int pathCount = 1;
@@ -26,7 +25,7 @@ void main()
     {
         Path path = paths[--pathCount];
         Hit hit;
-        if (!findHit(path.origin, path.direction, 1e30, hit))
+        if (!findHit(path.origin, path.direction, kRayLimit, hit))
         {
             vec3 background = sceneData.backgroundColor.xyz;
             if (sceneData.iblData.x > 0.5 && sceneData.iblData.y > 0.5)
@@ -65,7 +64,7 @@ void main()
         const float surfaceWeight = object.pbr.x > 0.5
             ? max(0.0, 1.0 - reflectionWeight - refractionWeight) : 1.0;
         color += path.throughput * shade(hit, path.direction) * surfaceWeight;
-        if (path.depth >= kMaxDepth)
+        if (path.depth >= sceneData.resolutionData.w)
         {
             continue;
         }

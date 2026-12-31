@@ -112,12 +112,6 @@ namespace scene_editor
     SurfacePattern& SurfaceMaterial::Pattern() { return pattern_; }
     const SurfacePattern& SurfaceMaterial::Pattern() const { return pattern_; }
 
-    glm::vec3& PointLight::Position() { return position_; }
-    glm::vec3& PointLight::Intensity() { return intensity_; }
-    const glm::vec3& PointLight::Position() const { return position_; }
-    const glm::vec3& PointLight::Intensity() const { return intensity_; }
-    bool& PointLight::RasterShadows() { return rasterShadows_; }
-    bool PointLight::RasterShadows() const { return rasterShadows_; }
 
     std::uint64_t SceneObject::Id() const { return id_; }
     ObjectType SceneObject::Type() const { return type_; }
@@ -281,9 +275,8 @@ namespace scene_editor
         snapshot.objects_ = objects_;
         snapshot.selectedId_ = selectedId_;
         snapshot.nextId_ = nextId_;
-        snapshot.lightPosition_ = light_.Position();
-        snapshot.lightIntensity_ = light_.Intensity();
-        snapshot.rasterShadows_ = light_.RasterShadows();
+        snapshot.light_ = light_;
+        snapshot.rayBounces_ = rayBounces_;
         snapshot.environment_ = environment_;
         snapshot.lightSelected_ = lightSelected_;
         return snapshot;
@@ -294,9 +287,8 @@ namespace scene_editor
         objects_ = snapshot.objects_;
         selectedId_ = snapshot.selectedId_;
         nextId_ = snapshot.nextId_;
-        light_.Position() = snapshot.lightPosition_;
-        light_.Intensity() = snapshot.lightIntensity_;
-        light_.RasterShadows() = snapshot.rasterShadows_;
+        light_ = snapshot.light_;
+        rayBounces_ = snapshot.rayBounces_;
         environment_ = snapshot.environment_;
         lightSelected_ = snapshot.lightSelected_;
     }
@@ -304,9 +296,8 @@ namespace scene_editor
     bool Scene::Matches(const Snapshot& snapshot) const
     {
         return nextId_ == snapshot.nextId_
-            && light_.Position() == snapshot.lightPosition_
-            && light_.Intensity() == snapshot.lightIntensity_
-            && light_.RasterShadows() == snapshot.rasterShadows_
+            && light_ == snapshot.light_
+            && rayBounces_ == snapshot.rayBounces_
             && environment_ == snapshot.environment_
             && std::ranges::equal(objects_, snapshot.objects_, {}, &SceneObject::Id, &SceneObject::Id)
             && SameObjects(snapshot.objects_);
@@ -315,9 +306,8 @@ namespace scene_editor
     bool Scene::SameContent(const Scene& saved) const
     {
         // Selection and object IDs are local to the editor.
-        return light_.Position() == saved.light_.Position()
-            && light_.Intensity() == saved.light_.Intensity()
-            && light_.RasterShadows() == saved.light_.RasterShadows()
+        return light_ == saved.light_
+            && rayBounces_ == saved.rayBounces_
             && environment_ == saved.environment_
             && SameObjects(saved.objects_);
     }
@@ -469,8 +459,8 @@ namespace scene_editor
         lightSelected_ = false;
     }
 
-    PointLight& Scene::Light() { return light_; }
-    const PointLight& Scene::Light() const { return light_; }
+    SceneLight& Scene::Light() { return light_; }
+    const SceneLight& Scene::Light() const { return light_; }
 
     const char* ObjectTypeName(ObjectType type)
     {

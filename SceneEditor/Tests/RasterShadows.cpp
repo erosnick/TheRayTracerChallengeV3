@@ -478,6 +478,21 @@ int main(int argc, char** argv)
         legacy.close();
         Check(SceneYaml::Load(name + "-legacy.yaml", restored, restoredCamera, error), "Old YAML");
         Check(restored.Light().RasterShadows(), "Old YAML defaults on");
+        Check(restored.Light().Type() == LightType::Point, "Old YAML defaults to point light");
+        Check(restored.RayBounces() == kDefaultBounces, "Old YAML keeps bounce depth");
+
+        const auto legacyState = restored.Capture();
+        restored.Light().SetType(LightType::Spot);
+        restored.Light().SetDirection({1.0f, 0.0f, 0.0f});
+        restored.Light().SetCone(12.0f, 25.0f);
+        restored.SetRayBounces(2);
+        const auto activeLight = restored.Light();
+        Check(!restored.Matches(legacyState), "Lighting settings mark scene dirty");
+        Check(SceneYaml::Save(name + "-lighting.yaml", restored, restoredCamera, error), error.c_str());
+        restored.Restore(legacyState);
+        Check(restored.Matches(legacyState), "Restore light and bounce settings");
+        Check(SceneYaml::Load(name + "-lighting.yaml", restored, restoredCamera, error), error.c_str());
+        Check(restored.Light() == activeLight && restored.RayBounces() == 2, "Lighting YAML roundtrip");
         Check(SceneYaml::Load(root + "/SceneEditor/gltf_scene.yaml", restored, restoredCamera, error), "Load model scene");
         Save(name + "-gltf.ppm", Render(*backend, restored, restoredCamera));
 

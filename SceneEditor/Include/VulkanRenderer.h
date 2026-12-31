@@ -80,6 +80,8 @@ namespace scene_editor
             glm::vec4 shadow;
             glm::vec4 iblData;
             glm::vec4 iblRotation;
+            glm::vec4 lightDirection;
+            glm::mat4 directionalShadow;
         };
 
         struct Capture
@@ -142,6 +144,7 @@ namespace scene_editor
             glm::vec4 cameraScale;
             glm::vec4 lightPosition;
             glm::vec4 intensity;
+            glm::vec4 lightDirection;
             glm::vec4 background;
             glm::vec4 iblData;
             glm::vec4 iblRotation;

@@ -338,6 +338,15 @@ LoadedScene loadScene(const std::filesystem::path& path, bool withIbl)
     Tuple up = vector(0, 1, 0);
     Tuple lightPosition = point(0, 0, 0);
     Color lightIntensity(1, 1, 1);
+    static_assert(static_cast<int>(LightType::Point) == static_cast<int>(scene_editor::LightType::Point)
+        && static_cast<int>(LightType::Directional) == static_cast<int>(scene_editor::LightType::Directional)
+        && static_cast<int>(LightType::Spot) == static_cast<int>(scene_editor::LightType::Spot));
+    auto lightType = LightType::Point;
+    Tuple lightDirection = vector(0, -1, 0);
+    double innerCone = scene_editor::kDefaultInnerCone;
+    double outerCone = scene_editor::kDefaultOuterCone;
+    int rayBounces = scene_editor::kDefaultBounces;
+    bool inLight = false;
     bool inEnvironment = false;
     scene_editor::Environment environmentSettings;
     std::vector<ObjectData> objects;
@@ -354,6 +363,17 @@ LoadedScene loadScene(const std::filesystem::path& path, bool withIbl)
         if (line.empty() || line[0] == '#')
         {
             continue;
+        }
+
+        if (indentation == 0)
+        {
+            inLight = line == "light:";
+            if (line.starts_with(std::string(scene_editor::kRayBouncesKey) + ':'))
+            {
+                rayBounces = std::clamp(std::stoi(trim(line.substr(line.find(':') + 1))),
+                    scene_editor::kMinBounces, scene_editor::kMaxBounces);
+                continue;
+            }
         }
 
         if (line == "camera:")
@@ -501,6 +521,29 @@ LoadedScene loadScene(const std::filesystem::path& path, bool withIbl)
         {
             up = tuple3(value, false);
         }
+        else if (inLight && key == "type")
+        {
+            const auto& names = scene_editor::kLightNames;
+            const auto match = std::find(std::begin(names), std::end(names), value);
+            if (match == std::end(names))
+            {
+                throw std::runtime_error("Invalid light type");
+            }
+
+            lightType = static_cast<LightType>(match - names);
+        }
+        else if (inLight && key == "direction")
+        {
+            lightDirection = tuple3(value, false);
+        }
+        else if (inLight && key == "inner_cone")
+        {
+            innerCone = std::stod(value);
+        }
+        else if (inLight && key == "outer_cone")
+        {
+            outerCone = std::stod(value);
+        }
         else if (key == "position")
         {
             lightPosition = tuple3(value, true);
@@ -564,7 +607,11 @@ LoadedScene loadScene(const std::filesystem::path& path, bool withIbl)
         view = scaling(-scale, scale, 1) * view;
     }
     scene.camera->setTransform(view);
-    scene.world.setLight(pointLight(lightPosition, lightIntensity));
+    scene_editor::SceneLight cone;
+    cone.SetCone(static_cast<float>(innerCone), static_cast<float>(outerCone));
+    scene.world.setLight(PointLight(lightPosition, lightIntensity, lightType, lightDirection,
+        cone.InnerCone(), cone.OuterCone()));
+    scene.rayBounces = rayBounces;
     if (withIbl && environmentSettings.Enabled())
     {
         if (environmentSettings.Path() == scene_editor::kDefaultHdri)

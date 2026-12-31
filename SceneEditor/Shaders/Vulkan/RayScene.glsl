@@ -38,7 +38,7 @@ layout(set = 0, binding = 8) uniform sampler2D iblBrdf;
 
 layout(set = 0, binding = 3, std140) uniform SceneData
 {
-    ivec4 resolutionData;
+    ivec4 resolutionData; // width, height, object count, ray bounces
     vec4 cameraPosition;
     vec4 forward;
     vec4 right;
@@ -46,6 +46,7 @@ layout(set = 0, binding = 3, std140) uniform SceneData
     vec4 cameraScale;
     vec4 lightPosition;
     vec4 lightIntensity;
+    vec4 lightDirection;
     vec4 backgroundColor;
     vec4 iblData;
     vec4 iblRotation;
@@ -61,6 +62,9 @@ const int kCheckers = 4;
 const float kRayEpsilon = 0.0001;
 const float kGamma = 2.2;
 const int kMaxShadowLayers = 16;
+const float kDirectionalLight = 1.0;
+const float kSpotLight = 2.0;
+const float kRayLimit = 1e30;
 const int kPermutation[256] = int[256](151,160,137,91,90,15,131,13,201,95,96,53,194,233,7,225,
     140,36,103,30,69,142,8,99,37,240,21,10,23,190,6,148,247,120,234,75,0,26,197,62,
     94,252,219,203,117,35,11,32,57,177,33,88,237,149,56,87,174,20,125,136,171,168,

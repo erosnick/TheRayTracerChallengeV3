@@ -73,6 +73,7 @@ namespace scene_editor
         GLint skyPassLocation_ = -1;
         GLint inverseViewProjectionLocation_ = -1;
         float shadowFar_ = 1.0f;
+        glm::mat4 directionalShadow_{1.0f};
         std::optional<Scene::Snapshot> shadowScene_;
         std::filesystem::file_time_type shadowStamp_{};
         GLint shadowEnabledLocation_ = -1;
@@ -99,6 +100,10 @@ namespace scene_editor
         GLint selectedLocation_ = -1;
         GLint lightLocation_ = -1;
         GLint intensityLocation_ = -1;
+        GLint lightDirectionLocation_ = -1;
+        GLint lightTypeLocation_ = -1;
+        GLint innerConeLocation_ = -1;
+        GLint directionalShadowLocation_ = -1;
         GLint eyeLocation_ = -1;
         GLint materialLocation_ = -1;
         GLint pbrLocation_ = -1;

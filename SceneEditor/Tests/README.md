@@ -19,3 +19,13 @@
 - GLSL、DXR、Vulkan Compute/RT 出图及开关隔离。
 
 CPU 验收可将生成的 `validation.yaml` 交给 Chapter11 可执行文件。输出为当前目录的 `pool.ppm`。
+
+# 平行光、聚光与弹射回归
+
+使用 Release x64 构建的 SceneEditor 与 Chapter11。输出路径可替换。
+
+```powershell
+python SceneEditor/Tests/RunLighting.py x64/Release/SceneEditor.exe E:/Temp/RTC-Lighting --cpu x64/Release/Chapter11.ReflectionAndRefraction.exe
+```
+
+比较七条 GPU 路径与 CPU 的阴影、聚光锥和 0／1／2 次弹射。第二次弹射测试用中心像素确认两面镜子后的橙墙可见。省略 `--cpu` 只运行 GPU 路径。

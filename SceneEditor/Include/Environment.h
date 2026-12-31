@@ -1,6 +1,8 @@
 #pragma once
 
 #include <array>
+#include <filesystem>
+#include <iosfwd>
 #include <memory>
 #include <string>
 #include <vector>
@@ -66,7 +68,7 @@ namespace scene_editor
     class IblData
     {
     public:
-        // 解码与积分只在切换文件时执行，两种 API 共享只读缓存。
+        // 三种 API 共用内存缓存，跨进程从磁盘读取预积分贴图。
         static std::shared_ptr<const IblData> Load(const std::string& path, std::string& error);
         const IblMap& Map(int index) const { return maps_.at(index); }
         glm::vec3 Sample(int index, const glm::vec3& direction, float lod = 0.0f) const;
@@ -74,7 +76,9 @@ namespace scene_editor
     private:
         friend class raytracer::ShadowWorld;
         glm::vec2 SampleBrdf(float normalDotView, float roughness) const;
-        bool Build(const std::string& path, std::string& error);
+        bool Build(const std::filesystem::path& file, std::string& error);
+        bool ReadCache(std::istream& stream);
+        void WriteCache(std::ostream& stream) const;
         std::array<IblMap, kIblTextures> maps_;
     };
 }

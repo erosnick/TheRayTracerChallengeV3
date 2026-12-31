@@ -1,4 +1,5 @@
 #include "VulkanRenderer.h"
+#include "RenderLog.h"
 #include "Renderer.h"
 #include "ShaderFiles.h"
 
@@ -1219,7 +1220,11 @@ namespace scene_editor
     {
         if (!framebuffer_) { return; }
         std::string error;
-        if (!LoadIbl(scene.GetEnvironment(), error)) { return; }
+        if (!LoadIbl(scene.GetEnvironment(), error))
+        {
+            ReportRenderError("Vulkan HDRI - " + error);
+            return;
+        }
         if (path_ == VulkanPath::Raster)
         {
             WriteRasterSets();
@@ -1326,14 +1331,15 @@ namespace scene_editor
         const glm::vec3 up = glm::normalize(glm::cross(right, forward));
         const auto& environment = scene.GetEnvironment();
         const RayConstants constants{
-            glm::ivec4(width_, height_, static_cast<int>(objects.size()), 0),
+            glm::ivec4(width_, height_, static_cast<int>(objects.size()), scene.RayBounces()),
             glm::vec4(camera.Position(), 1.0f),
             glm::vec4(forward, 0.0f),
             glm::vec4(right, 0.0f),
             glm::vec4(up, 0.0f),
             glm::vec4(halfView * std::min(1.0f, aspect), halfView / std::max(1.0f, aspect), 0.0f, 0.0f),
-            glm::vec4(scene.Light().Position(), 1.0f),
-            glm::vec4(scene.Light().Intensity(), 1.0f),
+            scene.Light().PositionData(),
+            scene.Light().IntensityData(),
+            scene.Light().DirectionData(),
             glm::vec4(kCornflowerBlue[0], kCornflowerBlue[1], kCornflowerBlue[2], 1.0f),
             glm::vec4(environment.Enabled() ? 1.0f : 0.0f,
                 environment.Background() ? 1.0f : 0.0f,

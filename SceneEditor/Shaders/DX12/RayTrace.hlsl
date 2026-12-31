@@ -52,6 +52,7 @@ cbuffer CameraData : register(b0)
     float4 cameraViewport;
     float4 lightPosition;
     float4 lightIntensity;
+    float4 lightDirection;
     float4 background;
     float4 iblData;
     float4 iblRotation;
@@ -62,6 +63,10 @@ static const float kCubeType = 2.0;
 static const float kMeshType = 3.0;
 // 与 GLSL 使用相同的世界空间偏移，避免接触处反射和阴影错位。
 static const float kRayEpsilon = 0.0001;
+static const float kDirectionalLight = 1.0;
+static const float kSpotLight = 2.0;
+static const float kRayLimit = 1e30;
+static const int kMaxShadowLayers = 16;
 
 bool CubeInterval(float3 origin, float3 direction, out float entry, out float exitDistance)
 {
@@ -248,17 +253,31 @@ bool SceneHit(float3 origin, float3 direction, out uint index,
     return hit;
 }
 
-bool Blocked(float3 origin, float3 direction, float maxDistance)
+float LightVisibility(float3 origin, float3 direction, float remaining)
 {
-    // 阴影射线只需判断最近命中是否位于光源之前。
-    uint index;
-    float distance;
-    float3 normal;
-    if (!SceneHit(origin, direction, index, distance, normal))
+    // 逐层累计透射率，点光和聚光只查询到灯位置。
+    float visibility = 1.0;
+    for (int layer = 0; layer < kMaxShadowLayers && remaining > kRayEpsilon; ++layer)
     {
-        return false;
+        uint index;
+        float distance;
+        float3 normal;
+        if (!SceneHit(origin, direction, index, distance, normal) || distance >= remaining)
+        {
+            break;
+        }
+
+        visibility *= saturate(Objects[index].optical.y);
+        if (visibility <= 0.0)
+        {
+            return 0.0;
+        }
+
+        const float advance = distance + kRayEpsilon;
+        origin += direction * advance;
+        remaining -= advance;
     }
-    return distance < maxDistance;
+    return visibility;
 }
 
 static const int kPerlinPermutation[256] = {151,160,137,91,90,15,131,13,201,95,96,53,194,233,7,225,140,36,103,30,69,142,8,99,37,240,21,10,23,190,6,148,247,120,234,75,0,26,197,62,94,252,219,203,117,35,11,32,57,177,33,88,237,149,56,87,174,20,125,136,171,168,68,175,74,165,71,134,139,48,27,166,77,146,158,231,83,111,229,122,60,211,133,230,220,105,92,41,55,46,245,40,244,102,143,54,65,25,63,161,1,216,80,73,209,76,132,187,208,89,18,169,200,196,135,130,116,188,159,86,164,100,109,198,173,186,3,64,52,217,226,250,124,123,5,202,38,147,118,126,255,82,85,212,207,206,59,227,47,16,58,17,182,189,28,42,223,183,170,213,119,248,152,2,44,154,163,70,221,153,101,155,167,43,172,9,129,22,39,253,19,98,108,110,79,113,224,232,178,185,112,104,218,246,97,228,251,34,242,193,238,210,144,12,191,179,162,241,81,51,145,235,249,14,239,107,49,192,214,31,181,199,106,157,184,84,204,176,115,121,50,45,127,4,150,254,138,236,205,93,222,114,67,29,24,72,243,141,128,195,78,66,215,61,156,180};
@@ -438,45 +457,35 @@ float3 PbrColor(RayObject object, float3 baseColor, float3 normal, float3 eye,
     return result + (diffuse + specular) * normalDotLight * visibility;
 }
 
-float3 TraceSurface(float3 origin, float3 direction)
+float3 TraceSurface(RayObject object, float3 hitPoint, float3 normal, float3 eye)
 {
-    // 计算一次直接光照。阴影通过同一套对象求交实现硬阴影。
-    uint index;
-    float distance;
-    float3 normal;
-    if (!SceneHit(origin, direction, index, distance, normal))
-    {
-        return (iblData.x > 0.5 && iblData.y > 0.5) ? IblSky.SampleLevel(IblSampler, RotateEnvironment(direction), 0).rgb * iblData.z * exp2(iblData.w) : background.rgb;
-    }
-    RayObject object = Objects[index];
-    float3 hitPoint = origin + direction * distance;
-    float3 eye = normalize(-direction);
-    normal = dot(normal, eye) < 0.0 ? -normal : normal;
-    float3 toLight = lightPosition.xyz - hitPoint;
-    float lightDistance = length(toLight);
-    float3 lightDirection = toLight / max(lightDistance, 0.0001);
-    float diffuse = max(dot(normal, lightDirection), 0.0);
-    float3 reflectedLight = reflect(-lightDirection, normal);
-    float specular = pow(max(dot(reflectedLight, eye), 0.0), max(object.material.w, 0.001));
-    const bool patternEnabled = object.patternData.x > 0.5;
-    const float3 baseColor = patternEnabled
+    const bool directional = lightPosition.w == kDirectionalLight;
+    const float3 toLight = lightPosition.xyz - hitPoint;
+    const float lightDistance = directional ? kRayLimit : length(toLight);
+    const float3 toLightDir = directional ? -lightDirection.xyz
+        : toLight / max(lightDistance, kRayEpsilon);
+    const float diffuse = max(dot(normal, toLightDir), 0.0);
+    const float cone = lightPosition.w == kSpotLight
+        ? smoothstep(lightDirection.w, lightIntensity.w, dot(-toLightDir, lightDirection.xyz))
+        : 1.0;
+    const float3 baseColor = object.patternData.x > 0.5
         ? PatternColor(object, hitPoint) : object.color.rgb;
-    const float visibility = Blocked(hitPoint + normal * kRayEpsilon,
-        lightDirection, lightDistance) ? 0.0 : 1.0;
-    float3 color = baseColor * (object.material.x + object.material.y * diffuse);
-    if (object.pbr.x > 0.5)
+    float3 color = baseColor * object.material.x;
+    if (diffuse > 0.0 && cone > 0.0 && lightDistance > kRayEpsilon)
     {
-        color = PbrColor(object, baseColor, normal, eye, lightDirection, visibility);
-    }
-    else
-    {
-        if (diffuse > 0.0)
+        const float visibility = cone * LightVisibility(hitPoint + normal * kRayEpsilon,
+            toLightDir, lightDistance);
+        if (object.pbr.x > 0.5)
         {
-            color += object.material.z * specular;
+            color = PbrColor(object, baseColor, normal, eye, toLightDir, visibility);
         }
-        if (visibility <= 0.0)
+        else
         {
-            color = baseColor * object.material.x;
+            const float3 reflectedLight = reflect(-toLightDir, normal);
+            const float specular = pow(max(dot(reflectedLight, eye), 0.0),
+                max(object.material.w, 0.001));
+            color += (baseColor * object.material.y * diffuse + object.material.z * specular)
+                * visibility;
         }
     }
     color *= lightIntensity.rgb;
@@ -513,9 +522,8 @@ struct TracePath
 
 float3 TraceColor(float3 origin, float3 direction, uint depth, float currentIor)
 {
-    // 与 CPU/GLSL 使用相同深度，栈只限制待处理分支，避免累计路径数截断透射。
+    // 反射与折射共享场景的弹射上限。深度优先遍历只保存待处理分支。
     static const uint kMaxTracePaths = 64;
-    static const uint kMaxTraceDepth = 5;
     TracePath paths[kMaxTracePaths];
     paths[0].origin = origin;
     paths[0].direction = direction;
@@ -539,9 +547,9 @@ float3 TraceColor(float3 origin, float3 direction, uint depth, float currentIor)
         }
         RayObject object = Objects[index];
         const float3 hitPoint = path.origin + path.direction * distance;
-        const float3 surfaceColor = TraceSurface(path.origin, path.direction);
         const bool inside = dot(normal, path.direction) > 0.0;
         normal = inside ? -normal : normal;
+        const float3 surfaceColor = TraceSurface(object, hitPoint, normal, -path.direction);
         const float etaI = path.ior;
         const float etaT = inside ? 1.0 : max(object.optical.z, 0.0001);
         const float cosineI = clamp(dot(-path.direction, normal), 0.0, 1.0);
@@ -557,7 +565,7 @@ float3 TraceColor(float3 origin, float3 direction, uint depth, float currentIor)
         const float surfaceWeight = object.pbr.x > 0.5
             ? max(0.0, 1.0 - reflectionWeight - refractionWeight) : 1.0;
         color += path.throughput * surfaceColor * surfaceWeight;
-        if (path.depth >= kMaxTraceDepth)
+        if (path.depth >= uint(cameraViewport.w))
         {
             continue;
         }

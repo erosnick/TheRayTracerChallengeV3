@@ -1,4 +1,5 @@
 #include "ComputeRenderer.h"
+#include "RenderLog.h"
 #include "ShaderFiles.h"
 
 #include <algorithm>
@@ -99,7 +100,7 @@ namespace scene_editor
             std::string error;
             if (!CreateProgram(error))
             {
-                OutputDebugStringA(("Compute Shader reload failed: " + error + "\n").c_str());
+                ReportRenderError("Compute Shader reload failed: " + error);
             }
         }
 #endif
@@ -197,8 +198,13 @@ namespace scene_editor
         glUniform3fv(upLocation_, 1, &up.x);
         glUniform1f(halfWidthLocation_, halfWidth);
         glUniform1f(halfHeightLocation_, halfHeight);
-        glUniform3fv(lightLocation_, 1, &scene.Light().Position().x);
-        glUniform3fv(intensityLocation_, 1, &scene.Light().Intensity().x);
+        const auto position = scene.Light().PositionData();
+        const auto intensity = scene.Light().IntensityData();
+        const auto lightDirection = scene.Light().DirectionData();
+        glUniform4fv(lightLocation_, 1, &position.x);
+        glUniform4fv(intensityLocation_, 1, &intensity.x);
+        glUniform4fv(lightDirectionLocation_, 1, &lightDirection.x);
+        glUniform1i(bouncesLocation_, scene.RayBounces());
         glUniform3fv(backgroundLocation_, 1, kCornflowerBlue.data());
         glUniform1i(objectCountLocation_, static_cast<GLint>(objects.size()));
 
@@ -224,7 +230,7 @@ namespace scene_editor
         if (!data)
         {
             glUniform4f(iblDataLocation_, 0, 0, 0, 0);
-            OutputDebugStringA(("IBL load failed: " + error + "\n").c_str());
+            ReportRenderError("IBL load failed: " + error);
             return false;
         }
 
@@ -334,6 +340,8 @@ namespace scene_editor
         halfHeightLocation_ = glGetUniformLocation(program_, "uHalfHeight");
         lightLocation_ = glGetUniformLocation(program_, "uLightPosition");
         intensityLocation_ = glGetUniformLocation(program_, "uLightIntensity");
+        lightDirectionLocation_ = glGetUniformLocation(program_, "uLightDirection");
+        bouncesLocation_ = glGetUniformLocation(program_, "uRayBounces");
         backgroundLocation_ = glGetUniformLocation(program_, "uBackgroundColor");
         objectCountLocation_ = glGetUniformLocation(program_, "uObjectCount");
         iblDataLocation_ = glGetUniformLocation(program_, "uIblData");

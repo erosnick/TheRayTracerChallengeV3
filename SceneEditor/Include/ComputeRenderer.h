@@ -64,6 +64,8 @@ namespace scene_editor
         GLint halfHeightLocation_ = -1;
         GLint lightLocation_ = -1;
         GLint intensityLocation_ = -1;
+        GLint lightDirectionLocation_ = -1;
+        GLint bouncesLocation_ = -1;
         GLint backgroundLocation_ = -1;
         GLint objectCountLocation_ = -1;
         GLint iblDataLocation_ = -1;

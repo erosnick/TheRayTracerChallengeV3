@@ -178,6 +178,8 @@ if errorlevel 1 exit /b 1</Command>
   <ItemGroup>
     <ClInclude Include="Include/MaterialPresets.h" />
     <ClInclude Include="Include/SceneTypes.h" />
+    <ClInclude Include="Include/Lighting.h" />
+    <ClInclude Include="Include/RenderLog.h" />
     <ClInclude Include="Include/Environment.h" />
     <ClInclude Include="../ThirdParty/tinyexr/tinyexr.h" />
     <ClInclude Include="Include/SceneYaml.h" />

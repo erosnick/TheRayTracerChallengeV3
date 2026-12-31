@@ -6,6 +6,7 @@
 #include <string>
 #include <utility>
 
+#define GLM_ENABLE_EXPERIMENTAL
 #define NOMINMAX
 #include <windows.h>
 #include <commdlg.h>
@@ -25,6 +26,8 @@
 
 #include "MaterialPresets.h"
 #include "SceneYaml.h"
+#include "RenderLog.h"
+#include <glm/gtx/quaternion.hpp>
 
 namespace scene_editor
 {
@@ -46,6 +49,10 @@ namespace scene_editor
         constexpr char kViewport[] = "Viewport";
         constexpr char kRayTraceViewport[] = "Ray Trace";
         constexpr char kInspector[] = "Inspector";
+        constexpr char kConsole[] = "Console";
+        constexpr std::size_t kConsoleLimit = 512;
+        constexpr float kConsoleFraction = 0.32f;
+        constexpr glm::vec3 kLightAxis(0.0f, -1.0f, 0.0f);
         constexpr char kUnsavedPopup[] = "Unsaved changes";
         constexpr char kDeletePopup[] = "Delete object?";
         constexpr std::size_t kHistoryLimit = 50;
@@ -247,6 +254,15 @@ namespace scene_editor
             return false;
         }
 
+        renderErrorSink = [this](const std::string& message)
+        {
+            // 持续失败的帧只记录一次，清空日志或切换后端后可再次报告。
+            if (renderErrors_.insert(message).second)
+            {
+                Log(message, true);
+            }
+        };
+        Log(std::string("OpenGL context ") + reinterpret_cast<const char*>(glGetString(GL_VERSION)));
         if (!SelectBackend(RenderBackend::OpenGL, error))
         {
             Shutdown();
@@ -296,6 +312,7 @@ namespace scene_editor
 
     void EditorApp::Shutdown()
     {
+        renderErrorSink = {};
         if (ImGui::GetCurrentContext())
         {
             if (rasterBackend_)
@@ -330,8 +347,11 @@ namespace scene_editor
     {
         auto raster = CreateRasterBackend(backend);
         auto ray = CreateRayBackend(backend);
-        if (!raster->Init(error) || !ray->Init(error))
+        const auto name = std::string(RenderBackendName(backend));
+        const bool rasterReady = raster->Init(error);
+        if (!rasterReady || !ray->Init(error))
         {
+            error = name + (rasterReady ? " ray tracing - " : " raster - ") + error;
             raster->Shutdown();
             ray->Shutdown();
             return false;
@@ -348,6 +368,8 @@ namespace scene_editor
         rasterBackend_ = std::move(raster);
         rayBackend_ = std::move(ray);
         backend_ = backend;
+        renderErrors_.clear();
+        SetStatus(name + " initialized");
         return true;
     }
 
@@ -459,6 +481,7 @@ namespace scene_editor
         }
 
         DrawInspector();
+        DrawConsole();
         DrawDeletePopup();
     }
 
@@ -492,6 +515,9 @@ namespace scene_editor
         ImGui::DockBuilderSetNodeSize(dockId, size);
 
         ImGuiID center = dockId;
+        const auto bottom = ImGui::DockBuilderSplitNode(center, ImGuiDir_Down,
+            kConsoleFraction, nullptr, &center);
+        ImGui::DockBuilderDockWindow(kConsole, bottom);
         const auto left = ImGui::DockBuilderSplitNode(center, ImGuiDir_Left, sceneWidth / size.x, nullptr, &center);
         const auto right = ImGui::DockBuilderSplitNode(center, ImGuiDir_Right,
             inspectorWidth / (size.x - sceneWidth), nullptr, &center);
@@ -598,12 +624,7 @@ namespace scene_editor
                         std::string error;
                         if (!SelectBackend(backend, error))
                         {
-                            status_ = error;
-                        }
-                        else
-                        {
-                            status_ = std::string("Backend: ")
-                                + RenderBackendName(backend);
+                            SetStatus(error, true);
                         }
                     }
                 }
@@ -627,8 +648,10 @@ namespace scene_editor
         ImGui::TextDisabled("Gizmo");
         ImGui::BeginDisabled(flying_ || ImGuizmo::IsUsingAny());
         ToolButton("Move", ImGuizmo::TRANSLATE, gizmoOperation_);
-        ImGui::BeginDisabled(scene_.LightSelected());
+        ImGui::BeginDisabled(scene_.LightSelected() && scene_.Light().Type() == LightType::Point);
         ToolButton("Rotate", ImGuizmo::ROTATE, gizmoOperation_);
+        ImGui::EndDisabled();
+        ImGui::BeginDisabled(scene_.LightSelected());
         ToolButton("Scale", kScaleTool, gizmoOperation_);
         ImGui::EndDisabled();
         ImGui::SameLine(0, gap);
@@ -684,10 +707,22 @@ namespace scene_editor
         if (ImGui::Button("Reset view"))
         {
             camera_.Reset();
+            SetStatus("Reset camera");
         }
 
-        ImGui::SeparatorText("Point light");
-        if (ImGui::Selectable("Point Light", scene_.LightSelected()))
+        int bounces = scene_.RayBounces();
+        const auto bounceBefore = scene_.Capture();
+        ImGui::TextUnformatted("Ray bounces");
+        ImGui::SetNextItemWidth(-1.0f);
+        if (ImGui::SliderInt("##RayBounces", &bounces, kMinBounces, kMaxBounces, "%d", kClamp))
+        {
+            scene_.SetRayBounces(bounces);
+        }
+        TrackItem(bounceBefore);
+        ImGui::SetItemTooltip("Reflection and refraction after the camera ray");
+
+        ImGui::SeparatorText("Light");
+        if (ImGui::Selectable(kLightLabels[static_cast<int>(scene_.Light().Type())], scene_.LightSelected()))
         {
             scene_.SelectLight();
             gizmoOperation_ = ImGuizmo::TRANSLATE;
@@ -779,25 +814,13 @@ namespace scene_editor
             return;
         }
 
-        const auto& io = ImGui::GetIO();
-        if (!rasterBackend_)
-        {
-            ImGui::TextUnformatted("Raster backend unavailable");
-            ImGui::End();
-            return;
-        }
-        rasterBackend_->Resize(static_cast<int>(size.x * io.DisplayFramebufferScale.x),
-            static_cast<int>(size.y * io.DisplayFramebufferScale.y));
-        if (!rasterBackend_->Texture())
+        if (!RenderView(rasterBackend_.get(), size, "Raster"))
         {
             ImGui::TextUnformatted("Viewport framebuffer unavailable");
             ImGui::End();
             return;
         }
 
-        // Render before sampling. Resize reallocates the texture during splitter
-        // drags, so sampling first can show an uninitialized frame.
-        rasterBackend_->Render(scene_, camera_);
         ImGui::Image(static_cast<ImTextureID>(rasterBackend_->Texture()), size, {0, 1}, {1, 0});
         const bool hovered = ImGui::IsItemHovered();
         DrawLightMarker(origin, size);
@@ -823,28 +846,103 @@ namespace scene_editor
             return;
         }
 
-        const auto& io = ImGui::GetIO();
-        if (!rayBackend_)
-        {
-            ImGui::TextUnformatted("Ray backend unavailable");
-            ImGui::End();
-            return;
-        }
-        rayBackend_->Resize(static_cast<int>(size.x * io.DisplayFramebufferScale.x),
-            static_cast<int>(size.y * io.DisplayFramebufferScale.y));
-        if (!rayBackend_->Texture())
+        if (!RenderView(rayBackend_.get(), size, "Ray trace"))
         {
             ImGui::TextUnformatted("Compute output unavailable");
             ImGui::End();
             return;
         }
 
-        rayBackend_->Render(scene_, camera_);
         ImGui::Image(static_cast<ImTextureID>(rayBackend_->Texture()), size, {0, 1}, {1, 0});
         DrawLightMarker(origin, size);
         DrawFps(origin, backend_ == RenderBackend::Dx12RayTracing ? "DXR"
             : backend_ == RenderBackend::VulkanCompute ? "Vulkan Compute"
             : backend_ == RenderBackend::VulkanRayTracing ? "Vulkan Ray Tracing" : "GLSL Compute");
+        ImGui::End();
+    }
+
+    bool EditorApp::RenderView(IViewportBackend* backend, const ImVec2& size, const char* name)
+    {
+        if (!backend)
+        {
+            return false;
+        }
+
+        try
+        {
+            // Resize 会重建纹理。必须先渲染，再交给 ImGui 采样。
+            const auto scale = ImGui::GetIO().DisplayFramebufferScale;
+            backend->Resize(static_cast<int>(size.x * scale.x), static_cast<int>(size.y * scale.y));
+            if (!backend->Texture())
+            {
+                return false;
+            }
+
+            backend->Render(scene_, camera_);
+            return true;
+        }
+        catch (const std::exception& error)
+        {
+            ReportRenderError(std::string(name) + " - " + error.what());
+            return false;
+        }
+    }
+
+    void EditorApp::SetStatus(std::string message, bool error)
+    {
+        status_ = message;
+        Log(std::move(message), error);
+    }
+
+    void EditorApp::Log(std::string message, bool error)
+    {
+        if (console_.size() == kConsoleLimit)
+        {
+            console_.pop_front();
+        }
+
+        console_.push_back({ImGui::GetTime(), std::move(message), error});
+    }
+
+    void EditorApp::DrawConsole()
+    {
+        if (!ImGui::Begin(kConsole))
+        {
+            ImGui::End();
+            return;
+        }
+
+        if (ImGui::SmallButton("Clear"))
+        {
+            console_.clear();
+            renderErrors_.clear();
+        }
+        ImGui::SameLine();
+        ImGui::Checkbox("Auto-scroll", &consoleScroll_);
+
+        if (ImGui::BeginChild("Log"))
+        {
+            constexpr ImVec4 kErrorColor(1.0f, 0.48f, 0.42f, 1.0f);
+            for (const auto& line : console_)
+            {
+                ImGui::TextDisabled("[%7.2f]", line.time);
+                ImGui::SameLine();
+                if (line.error)
+                {
+                    ImGui::PushStyleColor(ImGuiCol_Text, kErrorColor);
+                }
+                ImGui::TextUnformatted(line.message.c_str());
+                if (line.error)
+                {
+                    ImGui::PopStyleColor();
+                }
+            }
+            if (consoleScroll_ && !console_.empty())
+            {
+                ImGui::SetScrollHereY(1.0f);
+            }
+        }
+        ImGui::EndChild();
         ImGui::End();
     }
 
@@ -873,26 +971,85 @@ namespace scene_editor
         ImGui::TextWrapped("%s", environment.Path().c_str());
     }
 
+    void EditorApp::DrawLight()
+    {
+        auto& light = scene_.Light();
+        int type = static_cast<int>(light.Type());
+        const auto typeBefore = scene_.Capture();
+        if (ImGui::Combo("Type", &type, kLightLabels, kLightCount))
+        {
+            FinishEdit();
+            BeginEdit(typeBefore);
+            light.SetType(static_cast<LightType>(type));
+            gizmoOperation_ = light.Type() == LightType::Directional
+                ? ImGuizmo::ROTATE : ImGuizmo::TRANSLATE;
+            FinishEdit();
+            SetStatus(std::string("Light type - ") + kLightLabels[type]);
+        }
+
+        ImGui::SeparatorText("Transform");
+        const auto positionBefore = scene_.Capture();
+        ImGui::DragFloat3("Position", &light.Position().x, kDragStep, 0, 0, "%.2f");
+        TrackItem(positionBefore);
+        if (light.Type() == LightType::Directional)
+        {
+            ImGui::SetItemTooltip("Marker position only");
+        }
+        if (light.Type() != LightType::Point)
+        {
+            // 通过偏航和俯仰编辑单位方向，无需手动归一化。
+            const auto& d = light.Direction();
+            const auto directionBefore = scene_.Capture();
+            glm::vec2 angles = glm::degrees(glm::vec2(std::atan2(d.x, d.z),
+                std::asin(std::clamp(d.y, -1.0f, 1.0f))));
+            if (ImGui::DragFloat2("Yaw / Pitch", &angles.x, 0.5f, -180.0f, 180.0f, "%.1f deg", kClamp))
+            {
+                angles.y = std::clamp(angles.y, -90.0f, 90.0f);
+                const auto radians = glm::radians(angles);
+                const float horizontal = std::cos(radians.y);
+                light.SetDirection({std::sin(radians.x) * horizontal, std::sin(radians.y),
+                    std::cos(radians.x) * horizontal});
+            }
+            TrackItem(directionBefore);
+        }
+
+        ImGui::SeparatorText("Light");
+        const auto intensityBefore = scene_.Capture();
+        ImGui::ColorEdit3("Intensity", &light.Intensity().x, ImGuiColorEditFlags_Float);
+        TrackItem(intensityBefore);
+        if (light.Type() == LightType::Spot)
+        {
+            constexpr float kConeStep = 0.25f;
+            const auto coneBefore = scene_.Capture();
+            float inner = light.InnerCone();
+            if (ImGui::DragFloat("Inner cone", &inner, kConeStep, 0.0f, light.OuterCone() - kConeGap,
+                "%.1f deg", kClamp))
+            {
+                light.SetCone(inner, light.OuterCone());
+            }
+            TrackItem(coneBefore);
+
+            const auto outerBefore = scene_.Capture();
+            float outer = light.OuterCone();
+            if (ImGui::DragFloat("Outer cone", &outer, kConeStep, light.InnerCone() + kConeGap,
+                kMaxOuterCone, "%.1f deg", kClamp))
+            {
+                light.SetCone(light.InnerCone(), outer);
+            }
+            TrackItem(outerBefore);
+        }
+
+        const auto shadowBefore = scene_.Capture();
+        ImGui::Checkbox("Raster Shadows", &light.RasterShadows());
+        TrackItem(shadowBefore);
+    }
+
     void EditorApp::DrawInspector()
     {
         ImGui::Begin(kInspector);
         if (scene_.LightSelected())
         {
-            ImGui::TextUnformatted("Point Light");
-            ImGui::SeparatorText("Transform");
-            const auto before = scene_.Capture();
-            ImGui::DragFloat3("Position", &scene_.Light().Position().x, kDragStep, 0, 0, "%.2f");
-            TrackItem(before);
-
-            ImGui::SeparatorText("Light");
-            const auto intensityBefore = scene_.Capture();
-            ImGui::ColorEdit3("Intensity", &scene_.Light().Intensity().x, ImGuiColorEditFlags_Float);
-            TrackItem(intensityBefore);
-
-            const auto shadowBefore = scene_.Capture();
-            ImGui::Checkbox("Raster Shadows", &scene_.Light().RasterShadows());
-            TrackItem(shadowBefore);
-            ImGui::TextDisabled("1024 per face. Transparent objects do not cast.");
+            DrawLight();
             DrawEnvironment();
             ImGui::End();
             return;
@@ -1068,6 +1225,17 @@ namespace scene_editor
         draw->AddCircle(center, kLightMarkerRadius + 2.0f, IM_COL32(20, 20, 20, 220), 0, 2.0f);
         draw->AddLine({center.x - 11.0f, center.y}, {center.x + 11.0f, center.y}, color, 1.5f);
         draw->AddLine({center.x, center.y - 11.0f}, {center.x, center.y + 11.0f}, color, 1.5f);
+        if (scene_.Light().Type() != LightType::Point)
+        {
+            const auto end = clip + camera_.Projection(size.x / size.y) * camera_.View()
+                * glm::vec4(scene_.Light().Direction(), 0.0f);
+            if (end.w > 0.0f)
+            {
+                const glm::vec2 projected = glm::vec2(end) / end.w;
+                draw->AddLine(center, {origin.x + (0.5f + projected.x * 0.5f) * size.x,
+                    origin.y + (0.5f - projected.y * 0.5f) * size.y}, color, 2.0f);
+            }
+        }
     }
 
     bool EditorApp::PickLight(const ImVec2& mouse, const ImVec2& origin, const ImVec2& size) const
@@ -1098,7 +1266,11 @@ namespace scene_editor
                 return;
             }
 
-            auto model = glm::translate(glm::mat4(1.0f), scene_.Light().Position());
+            auto& light = scene_.Light();
+            const auto tool = light.Type() != LightType::Point && gizmoOperation_ == ImGuizmo::ROTATE
+                ? ImGuizmo::ROTATE : ImGuizmo::TRANSLATE;
+            auto model = glm::translate(glm::mat4(1.0f), light.Position())
+                * glm::mat4_cast(glm::rotation(kLightAxis, light.Direction()));
             const auto view = camera_.View();
             const auto projection = camera_.Projection(size.x / size.y);
             if (!ImGuizmo::IsUsingAny() && (projection * view * model[3]).z <= 0.001f)
@@ -1113,10 +1285,16 @@ namespace scene_editor
                 BeginEdit();
                 gizmoEditing_ = true;
             }
-            if (ImGuizmo::Manipulate(&view[0][0], &projection[0][0], ImGuizmo::TRANSLATE,
-                                     ImGuizmo::WORLD, &model[0][0]))
+            if (ImGuizmo::Manipulate(&view[0][0], &projection[0][0], tool, gizmoMode_, &model[0][0]))
             {
-                scene_.Light().Position() = glm::vec3(model[3]);
+                if (tool == ImGuizmo::ROTATE)
+                {
+                    light.SetDirection(glm::mat3(model) * kLightAxis);
+                }
+                else
+                {
+                    light.Position() = glm::vec3(model[3]);
+                }
             }
             return;
         }
@@ -1251,7 +1429,7 @@ namespace scene_editor
         {
             object.Color() = NextColor();
         }
-        status_ = std::string("Added ") + ObjectTypeName(type);
+        SetStatus(std::string("Added ") + ObjectTypeName(type));
     }
 
     bool EditorApp::GltfFile()
@@ -1278,12 +1456,12 @@ namespace scene_editor
             {
                 scene_.Add(ObjectType::Mesh).SetPart(path.string(), i, parts);
             }
-            status_ = "Added glTF " + path.filename().string();
+            SetStatus("Added glTF " + path.filename().string());
             return true;
         }
         catch (const std::exception& exception)
         {
-            status_ = exception.what();
+            SetStatus(exception.what(), true);
             return false;
         }
     }
@@ -1309,12 +1487,12 @@ namespace scene_editor
         const std::string fileName(utf8Path.begin(), utf8Path.end());
         if (!IblData::Load(fileName, error))
         {
-            status_ = error;
+            SetStatus(error, true);
             return false;
         }
         scene_.GetEnvironment().Path() = fileName;
         scene_.GetEnvironment().Enabled() = true;
-        status_ = "Loaded HDRI " + path.filename().string();
+        SetStatus("Loaded HDRI " + path.filename().string());
         return true;
     }
 
@@ -1339,13 +1517,13 @@ namespace scene_editor
         const std::filesystem::path path(buffer);
         if (!LoadObj(path, data, error))
         {
-            status_ = "OBJ load failed - " + error;
+            SetStatus("OBJ load failed - " + error, true);
             return false;
         }
 
         auto& object = scene_.Add(ObjectType::Mesh);
         object.SetObj(path.string(), data);
-        status_ = "Added OBJ " + path.filename().string();
+        SetStatus("Added OBJ " + path.filename().string());
         return true;
     }
 
@@ -1405,12 +1583,12 @@ namespace scene_editor
         {
             BeginEdit(before);
             FinishEdit();
-            status_ = "Renamed object";
+            SetStatus("Renamed object");
             CancelRename();
         }
         else
         {
-            status_ = "Name is empty or already used";
+            SetStatus("Name is empty or already used", true);
         }
     }
 
@@ -1423,6 +1601,7 @@ namespace scene_editor
 
     void EditorApp::NewScene()
     {
+        renderErrors_.clear();
         scene_ = Scene{};
         camera_ = Camera{};
         scenePath_ = kDefaultScene;
@@ -1431,7 +1610,7 @@ namespace scene_editor
         flying_ = false;
         glfwSetInputMode(window_, GLFW_CURSOR, GLFW_CURSOR_NORMAL);
         MarkSaved();
-        status_ = "New scene";
+        SetStatus("New scene");
     }
 
     void EditorApp::AskNewScene()
@@ -1537,6 +1716,15 @@ namespace scene_editor
         }
         if (scene_.LightSelected())
         {
+            if (ImGui::IsKeyPressed(ImGuiKey_W, false))
+            {
+                gizmoOperation_ = ImGuizmo::TRANSLATE;
+            }
+            else if (scene_.Light().Type() != LightType::Point
+                && ImGui::IsKeyPressed(ImGuiKey_R, false))
+            {
+                gizmoOperation_ = ImGuizmo::ROTATE;
+            }
             return;
         }
         if (ImGui::IsKeyPressed(ImGuiKey_W, false))
@@ -1655,7 +1843,7 @@ namespace scene_editor
             scene_.Select(deleteId_);
             scene_.DeleteSelected();
             FinishEdit();
-            status_ = "Object deleted";
+            SetStatus("Object deleted");
         }
         deleteId_ = 0;
         ImGui::CloseCurrentPopup();
@@ -1697,6 +1885,9 @@ namespace scene_editor
             undo_.erase(undo_.begin());
         }
         redo_.clear();
+        const auto* object = scene_.Find(scene_.SelectedId());
+        Log(scene_.LightSelected() ? "Edited light" : object
+            ? "Edited " + object->Name() : "Edited scene");
     }
 
     void EditorApp::Undo()
@@ -1716,7 +1907,7 @@ namespace scene_editor
             redo_.erase(redo_.begin());
         }
         scene_.Restore(before);
-        status_ = "Undo";
+        SetStatus("Undo");
     }
 
     void EditorApp::Redo()
@@ -1736,7 +1927,7 @@ namespace scene_editor
             undo_.erase(undo_.begin());
         }
         scene_.Restore(after);
-        status_ = "Redo";
+        SetStatus("Redo");
     }
 
     void EditorApp::ClearHistory()
@@ -1787,7 +1978,7 @@ namespace scene_editor
         {
             if (const auto code = CommDlgExtendedError())
             {
-                status_ = "File dialog error " + std::to_string(code);
+                SetStatus("File dialog error " + std::to_string(code), true);
             }
             return false;
         }
@@ -1801,17 +1992,17 @@ namespace scene_editor
         std::string error;
         if (!SceneYaml::Load(path, scene_, camera_, error))
         {
-            status_ = "Load failed - " + error;
+            SetStatus("Load failed - " + error, true);
             return false;
         }
 
         scenePath_ = path;
         scenePathLinked_ = true;
+        renderErrors_.clear();
         ClearHistory();
         MarkSaved();
         const auto name = path.filename().u8string();
-        status_ = "Loaded ";
-        status_ += reinterpret_cast<const char*>(name.c_str());
+        SetStatus(std::string("Loaded ") + reinterpret_cast<const char*>(name.c_str()));
         return true;
     }
 
@@ -1830,7 +2021,7 @@ namespace scene_editor
         std::string error;
         if (!SceneYaml::Save(path, scene_, camera_, error))
         {
-            status_ = "Save failed - " + error;
+            SetStatus("Save failed - " + error, true);
             return false;
         }
 
@@ -1838,8 +2029,7 @@ namespace scene_editor
         scenePathLinked_ = true;
         MarkSaved();
         const auto name = path.filename().u8string();
-        status_ = "Saved ";
-        status_ += reinterpret_cast<const char*>(name.c_str());
+        SetStatus(std::string("Saved ") + reinterpret_cast<const char*>(name.c_str()));
         return true;
     }
 

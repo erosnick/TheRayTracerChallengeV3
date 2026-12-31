@@ -23,4 +23,6 @@ layout(set = 0, binding = 0, std140) uniform DrawData
     vec4 shadow;
     vec4 iblData;
     vec4 iblRotation;
+    vec4 lightDirection;
+    mat4 directionalShadow;
 } drawData;

@@ -1,0 +1,49 @@
+version: 1
+ray_bounces: 2
+camera:
+  horizontal_size: 320
+  vertical_size: 240
+  field_of_view: 0.68
+  from: [0, 1, 6]
+  to: [0, -1, 0]
+  up: [0, 1, 0]
+light:
+  type: directional
+  direction: [0, 0, -1]
+  intensity: [1, 1, 1]
+environment:
+  enabled: false
+objects:
+  - type: plane
+    size: [40, 40]
+    color: [0, 0, 0]
+    ambient: 0
+    diffuse: 0
+    specular: 0
+    reflective: 1
+    transform:
+      - translate: [0, -1, -4]
+  - type: plane
+    size: [40, 40]
+    color: [0, 0, 0]
+    ambient: 0
+    diffuse: 0
+    specular: 0
+    reflective: 1
+    transform:
+      - translate: [0, 2, -4]
+  - type: plane
+    size: [40, 3]
+    color: [0.9, 0.22, 0.05]
+    ambient: 0.1
+    diffuse: 0.9
+    specular: 0
+    transform:
+      - translate: [0, 0.5, -13]
+      - rotate_x: 1.5707963267948966
+  - type: sphere
+    radius: 0.5
+    color: [0.1, 0.5, 0.8]
+    ambient: 0.5
+    transform:
+      - translate: [-2, 1, 1]

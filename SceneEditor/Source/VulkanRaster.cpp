@@ -1,4 +1,5 @@
 #include "VulkanRenderer.h"
+#include "PointShadows.h"
 
 #include <algorithm>
 #include <bit>
@@ -13,10 +14,10 @@ namespace scene_editor
     namespace
     {
         constexpr uint32_t kCubeFaces = 6;
-        constexpr uint32_t kShadowSize = 1024;
+        constexpr uint32_t kRasterShadowSize = 1024;
         constexpr uint32_t kMaxCubeSize = 512;
         constexpr uint32_t kRasterPassCount = kCubeFaces * 2 + 2;
-        constexpr float kShadowNear = 0.05f;
+        constexpr float kRasterShadowNear = 0.05f;
         constexpr float kClipEpsilon = 0.001f;
         constexpr float kGamma = 2.2f;
         constexpr float kCubeFov = 90.0f;
@@ -162,7 +163,7 @@ namespace scene_editor
     bool VulkanRenderer::CreateCaptures(std::string& error)
     {
         const auto cubeSize = std::min<uint32_t>(kMaxCubeSize, std::min(width_, height_));
-        if (!CreateCapture(shadowCapture_, kShadowSize, kShadowSize, true, error)
+        if (!CreateCapture(shadowCapture_, kRasterShadowSize, kRasterShadowSize, true, error)
             || !CreateCapture(planeCapture_, width_, height_, false, error)
             || !CreateCapture(cubeCapture_, cubeSize, cubeSize, true, error)
             || !CreateCapture(fallbackCube_, 1, 1, true, error)
@@ -363,7 +364,7 @@ namespace scene_editor
         const SceneObject* plane = nullptr;
         const SceneObject* sphere = nullptr;
         std::vector<const SceneObject*> objects;
-        float shadowFar = kShadowNear + 1.0f;
+        float shadowFar = kRasterShadowNear + 1.0f;
         for (const auto& object : scene.Objects())
         {
             if (!object.Visible()) { continue; }
@@ -401,6 +402,8 @@ namespace scene_editor
                     (corner & 2) ? 1.0f : -1.0f, (corner & 4) ? 1.0f : -1.0f));
             }
         }
+        const bool directional = scene.Light().Type() == LightType::Directional;
+        const auto directionalShadow = directional ? DirectionalShadow(scene) : glm::mat4(1.0f);
         const auto projection = VulkanProjection(camera.Projection(static_cast<float>(width_) / height_), true);
         glm::mat4 reflectionProjection(1.0f);
         glm::vec4 clipPlane(0.0f);
@@ -434,7 +437,7 @@ namespace scene_editor
         };
         const auto drawPass = [&](VkFramebuffer framebuffer, uint32_t width, uint32_t height,
             const glm::mat4& viewProjection, const glm::vec3& eye, RasterPass pass,
-            std::uint64_t excluded, bool clip)
+            std::uint64_t excluded, bool clip, bool clearOnly = false)
         {
             const glm::vec3 background(kCornflowerBlue[0], kCornflowerBlue[1], kCornflowerBlue[2]);
             const auto clearColor = pass == RasterPass::Capture
@@ -450,6 +453,11 @@ namespace scene_editor
             info.clearValueCount = static_cast<uint32_t>(std::size(clears));
             info.pClearValues = clears;
             vkCmdBeginRenderPass(commandBuffer_, &info, VK_SUBPASS_CONTENTS_INLINE);
+            if (clearOnly)
+            {
+                vkCmdEndRenderPass(commandBuffer_);
+                return;
+            }
             const VkViewport viewport{0, 0, static_cast<float>(width), static_cast<float>(height), 0, 1};
             const VkRect2D scissor{{0, 0}, {width, height}};
             vkCmdSetViewport(commandBuffer_, 0, 1, &viewport);
@@ -458,12 +466,14 @@ namespace scene_editor
             base.viewProjection = viewProjection;
             base.inverseViewProjection = glm::inverse(viewProjection);
             base.reflectionProjection = reflectionProjection;
-            base.lightPosition = glm::vec4(scene.Light().Position(), 1);
-            base.intensity = glm::vec4(scene.Light().Intensity(), 1);
+            base.lightPosition = scene.Light().PositionData();
+            base.intensity = scene.Light().IntensityData();
+            base.lightDirection = scene.Light().DirectionData();
+            base.directionalShadow = directionalShadow;
             base.eye = glm::vec4(eye, 1);
             base.flags = glm::vec4(0, 0, static_cast<float>(pass), clip ? 1 : 0);
             base.clipPlane = clipPlane;
-            base.shadow = glm::vec4(kShadowNear, shadowFar, 2.0f / kShadowSize,
+            base.shadow = glm::vec4(kRasterShadowNear, shadowFar, 2.0f / kRasterShadowSize,
                 scene.Light().RasterShadows() ? 1 : 0);
             const auto& environment = scene.GetEnvironment();
             base.iblData = glm::vec4(environment.Enabled() ? 1.0f : 0.0f,
@@ -539,12 +549,15 @@ namespace scene_editor
         };
         // Cubemap 的 t 轴约定与 2D 视口相反，此处不额外翻转投影 Y。
         const auto shadowProjection = VulkanProjection(glm::perspective(glm::radians(kCubeFov),
-            1.0f, kShadowNear, shadowFar), false);
+            1.0f, kRasterShadowNear, shadowFar), false);
         for (uint32_t face = 0; face < kCubeFaces; ++face)
         {
             const auto view = glm::lookAt(scene.Light().Position(), scene.Light().Position() + kDirections[face], kUps[face]);
+            // 正交深度存于 +X。其余面只清空，使整张 Cube 可切换为采样状态。
+            const auto viewProjection = directional
+                ? VulkanProjection(directionalShadow, false) : shadowProjection * view;
             drawPass(shadowCapture_.framebuffers[face], shadowCapture_.width, shadowCapture_.height,
-                shadowProjection * view, scene.Light().Position(), RasterPass::Shadow, 0, false);
+                viewProjection, scene.Light().Position(), RasterPass::Shadow, 0, false, directional && face != 0);
         }
         readyToSample(shadowCapture_);
         if (plane)

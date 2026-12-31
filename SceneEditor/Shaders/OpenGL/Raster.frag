@@ -15,6 +15,12 @@ uniform vec3 uColor;
 uniform bool uSelected;
 uniform bool uGrid;
 uniform vec3 uLight;
+uniform int uLightType;
+uniform vec4 uLightDirection;
+uniform float uInnerCone;
+uniform mat4 uDirectionalShadow;
+const int kDirectionalLight = 1;
+const int kSpotLight = 2;
 uniform vec3 uIntensity;
 uniform vec3 uEye;
 uniform vec4 uMaterial;
@@ -235,6 +241,42 @@ vec3 shadowWeights(float fraction)
 }
 
 // 每个 PCF 样本与接收三角形的切平面比较，只保留浮点误差偏移。
+// 正交深度写在 Cubemap 的 +X 面，PCF 按接收平面修正样本深度。
+float directionalVisibility(vec3 point, vec3 normal)
+{
+    const float kDepthBias = 0.00004;
+    vec3 ndc = (uDirectionalShadow * vec4(point, 1.0)).xyz;
+    if (any(greaterThan(abs(ndc), vec3(1.0))))
+    {
+        return 1.0;
+    }
+
+    mat3 rows = transpose(mat3(uDirectionalShadow));
+    vec3 projectedNormal;
+    for (int axis = 0; axis < 3; ++axis)
+    {
+        projectedNormal[axis] = dot(rows[axis], normal) / dot(rows[axis], rows[axis]);
+    }
+    vec2 slope = abs(projectedNormal.z) > 0.00001
+        ? -projectedNormal.xy / projectedNormal.z : vec2(0.0);
+    float texel = uShadowTexel;
+    vec2 center = floor((ndc.xy + 1.0) / texel) * texel + 0.5 * texel - 1.0;
+    float visible = 0.0;
+    const int kRadius = 1;
+    for (int y = -kRadius; y <= kRadius; ++y)
+    {
+        for (int x = -kRadius; x <= kRadius; ++x)
+        {
+            vec2 uv = clamp(center + vec2(x, y) * texel, -1.0 + 0.5 * texel, 1.0 - 0.5 * texel);
+            vec3 lookup = vec3(1.0, -uv.y, -uv.x);
+            float depth = textureLod(uShadowMap, lookup, 0.0).r;
+            float receiver = (ndc.z + dot(slope, uv - ndc.xy)) * 0.5 + 0.5;
+            visible += receiver - kDepthBias <= depth ? 1.0 : 0.0;
+        }
+    }
+    return visible / float((2 * kRadius + 1) * (2 * kRadius + 1));
+}
+
 float shadowVisibility(vec3 point, vec3 normal)
 {
     vec3 receiverNormal = normalize(cross(dFdx(point), dFdy(point)));
@@ -248,6 +290,10 @@ float shadowVisibility(vec3 point, vec3 normal)
     if (!uShadowEnabled)
     {
         return 1.0;
+    }
+    if (uLightType == kDirectionalLight)
+    {
+        return directionalVisibility(point, receiverNormal);
     }
     vec3 delta = point - uLight;
     float distanceToLight = length(delta);
@@ -355,11 +401,14 @@ void main()
     vec3 eye = normalize(uEye - vWorldPosition);
     vec3 normal = normalize(vNormal);
     normal = faceforward(normal, -eye, normal);
-    vec3 light = normalize(uLight - vWorldPosition);
+    vec3 light = uLightType == kDirectionalLight
+        ? -uLightDirection.xyz : normalize(uLight - vWorldPosition);
+    float cone = uLightType == kSpotLight
+        ? smoothstep(uLightDirection.w, uInnerCone, dot(uLightDirection.xyz, -light)) : 1.0;
     float diffuse = max(dot(normal, light), 0.0);
     float specular = max(dot(reflect(-light, normal), eye), 0.0);
     vec3 baseColor = uPatternType == 0 ? uColor : patternColor();
-    float visibility = shadowVisibility(vWorldPosition, normal);
+    float visibility = shadowVisibility(vWorldPosition, normal) * cone;
     vec3 color = uPbr.x > 0.5
         ? pbrColor(baseColor, normal, eye, light, visibility)
         : baseColor * (uMaterial.x + uMaterial.y * diffuse * visibility);
