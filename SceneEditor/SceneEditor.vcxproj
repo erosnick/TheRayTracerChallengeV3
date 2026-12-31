@@ -195,10 +195,11 @@ if errorlevel 1 exit /b 1</Command>
     <None Include="Shaders\Vulkan\RayTrace.rchit"><CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory></None>
     <None Include="Shaders\Vulkan\RayTrace.rint"><CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory></None>
     <None Include="Shaders\Vulkan\RasterData.glsl"><CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory></None>
-    <None Include="Assets\Environments\studio_wizja_02_4k.exr"><CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory></None>
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
-  <ImportGroup Label="ExtensionTargets" />
+  <ImportGroup Label="ExtensionTargets">
+    <Import Project="EnvironmentAssets.targets" />
+  </ImportGroup>
 </Project>
 
 

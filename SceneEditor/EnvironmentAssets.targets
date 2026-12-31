@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <Target Name="CopyEnvironmentAssets" AfterTargets="CopyFilesToOutputDirectory">
+    <!-- 保留 exe 相对路径，切换默认 HDRI 时无需修改项目。 -->
+    <ItemGroup>
+      <_EnvironmentAsset Include="$(MSBuildThisFileDirectory)Assets\Environments\**\*.exr" />
+    </ItemGroup>
+    <Copy SourceFiles="@(_EnvironmentAsset)"
+          DestinationFiles="@(_EnvironmentAsset->'$(OutDir)Assets\Environments\%(RecursiveDir)%(Filename)%(Extension)')"
+          SkipUnchangedFiles="true">
+      <Output TaskParameter="CopiedFiles" ItemName="FileWrites" />
+    </Copy>
+  </Target>
+</Project>

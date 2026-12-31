@@ -125,7 +125,6 @@
     <None Include="Shaders\OpenGL\RayTrace.comp"><Filter>Shader\OpenGL</Filter></None>
     <None Include="Shaders\DX12\Raster.hlsl"><Filter>Shader\DX12</Filter></None>
     <None Include="Shaders\DX12\RayTrace.hlsl"><Filter>Shader\DX12</Filter></None>
-    <None Include="Assets\Environments\studio_wizja_02_4k.exr"><Filter>Asset\Environment</Filter></None>
   </ItemGroup>
   <ItemGroup>
     <Filter Include="Generated"><UniqueIdentifier>{00000001-0000-0000-0000-000000000000}</UniqueIdentifier></Filter>
@@ -139,8 +138,6 @@
     <Filter Include="Shader\OpenGL"><UniqueIdentifier>{00000015-0000-0000-0000-000000000000}</UniqueIdentifier></Filter>
     <Filter Include="Shader\Vulkan"><UniqueIdentifier>{00000017-0000-0000-0000-000000000000}</UniqueIdentifier></Filter>
     <Filter Include="Shader\DX12"><UniqueIdentifier>{00000016-0000-0000-0000-000000000000}</UniqueIdentifier></Filter>
-    <Filter Include="Asset"><UniqueIdentifier>{00000018-0000-0000-0000-000000000000}</UniqueIdentifier></Filter>
-    <Filter Include="Asset\Environment"><UniqueIdentifier>{00000019-0000-0000-0000-000000000000}</UniqueIdentifier></Filter>
     <Filter Include="ThirdParty"><UniqueIdentifier>{00000007-0000-0000-0000-000000000000}</UniqueIdentifier></Filter>
     <Filter Include="ThirdParty\Dear ImGui"><UniqueIdentifier>{00000008-0000-0000-0000-000000000000}</UniqueIdentifier></Filter>
     <Filter Include="ThirdParty\TinyEXR"><UniqueIdentifier>{00000017-0000-0000-0000-000000000000}</UniqueIdentifier></Filter>

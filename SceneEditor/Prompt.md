@@ -1928,3 +1928,17 @@ Release 全解决方案复建通过。四 GPU 与 CPU 出图已目视复核，�
 **分支结论**　`5e95de7` 已在 `feature/raster-point-shadows` 远端。主干 `84b56d1` 已包含相同的 PointShadows、Renderer 和 DX12 阴影实现，并增加 Vulkan 支持，不需要合并旧分支。
 
 **限制**　每帧只捕获首个可反射平面和首个球体。反射改动单独提交，场景文件、Chapter12 项目配置及测试产物保留在工作区。
+
+### 86 · 2027-01-01 · 默认 HDRI 部署
+
+> 码中修改了 inline constexpr char kDefaultHdri[] = "Assets/Environments/studio_wizja_02_4k.exr";
+> 指定其他exr，启动编辑器没有HDRI背景输出
+> 将实施过程中的临时目录定位到E:/Temp
+
+**根因**　默认 HDRI 从 exe 目录读取，两个项目只部署原来的 4K studio EXR。
+
+**修复**　SceneEditor 和 SceneRuntime 共用构建目标，将资源目录中的 EXR 按相对路径复制到输出目录。仓库默认值保持不变。
+
+**验证**　隔离副本改用 meadow。两个项目 Release x64 构建通过，四份 EXR 的源文件与部署副本哈希一致。Editor 七条 GPU 路径均输出 Meadow 背景，Runtime OpenGL 的开关对照通过。移走测试输出里的 EXR 后复现背景消失。DX12 验证使用 Windows SDK 自带的配套 DXC 和 DXIL。
+
+**限制**　综合测试中 Vulkan Raster 与 GLSL 的构图比对低于阈值。相同 Meadow 场景的 Vulkan Raster 输出与修复前逐字节一致。产物位于 E:/Temp/SceneEditor-Hdri-20270101-021543。
