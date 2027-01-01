@@ -145,11 +145,15 @@ private:
     double halfDepth_ = 0.5;
 };
 
+// 同一闭合网格的三角形共享介质标识。
+class MeshMedium final {};
+
 class Triangle final : public Shape
 {
 public:
-    Triangle(const Tuple& a, const Tuple& b, const Tuple& c)
-        : a_(a), b_(b), c_(c)
+    Triangle(const Tuple& a, const Tuple& b, const Tuple& c,
+             std::shared_ptr<const MeshMedium> medium = {})
+        : a_(a), b_(b), c_(c), medium_(std::move(medium))
     {
     }
 
@@ -160,6 +164,7 @@ private:
     Tuple a_;
     Tuple b_;
     Tuple c_;
+    std::shared_ptr<const MeshMedium> medium_;
 };
 
 class TestShape final : public Shape

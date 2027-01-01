@@ -185,6 +185,42 @@ SCENARIO("Finding n1 and n2 at various intersections")
     }
 }
 
+SCENARIO("A mesh shares one refractive medium across triangles")
+{
+    constexpr double glassIor = 1.52;
+    const auto medium = std::make_shared<const MeshMedium>();
+    Triangle entry(point(-1, -1, -1), point(-1, 1, -1), point(1, 1, -1), medium);
+    Triangle adjacent(point(-1, -1, -1), point(1, 1, -1), point(1, -1, -1), medium);
+    Triangle exit(point(-1, -1, 1), point(1, -1, 1), point(0, 1, 1), medium);
+    Material glass;
+    glass.setRefractiveIndex(glassIor);
+    entry.setMaterial(glass);
+    adjacent.setMaterial(glass);
+    exit.setMaterial(glass);
+
+    // 中心射线穿过入口两三角形的公共边。
+    for (const auto& ray : {rayFromFront, rayFromCenter})
+    {
+        const auto a = entry.intersect(ray);
+        const auto b = adjacent.intersect(ray);
+        const auto c = exit.intersect(ray);
+        REQUIRE(a.size() == 1);
+        REQUIRE(b.size() == 1);
+        REQUIRE(c.size() == 1);
+        const Intersections xs{a.front(), b.front(), c.front()};
+        for (std::size_t i = 0; i < 2; ++i)
+        {
+            const HitComputations incoming(xs, i, ray);
+            CHECK(incoming.n1() == detail::airIndex);
+            CHECK(incoming.n2() == glassIor);
+        }
+
+        const HitComputations outgoing(xs, 2, ray);
+        CHECK(outgoing.n1() == glassIor);
+        CHECK(outgoing.n2() == detail::airIndex);
+    }
+}
+
 SCENARIO("The Schlick approximation under total internal reflection")
 {
     const Sphere sphere = glassSphere();

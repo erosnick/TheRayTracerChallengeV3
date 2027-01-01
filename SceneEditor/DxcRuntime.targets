@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <Target Name="CopyDxcRuntime" AfterTargets="CopyFilesToOutputDirectory">
+    <PropertyGroup>
+      <_DxcBin>$(WindowsSdkDir)bin\$(TargetPlatformVersion)\$(PlatformTarget)</_DxcBin>
+    </PropertyGroup>
+    <ItemGroup>
+      <_DxcRuntime Include="$(_DxcBin)\dxcompiler.dll;$(_DxcBin)\dxil.dll" />
+    </ItemGroup>
+    <!-- 两个 DLL 取自同一目录，避免启动时从 PATH 加载不兼容的版本。 -->
+    <Error Condition="!Exists('%(_DxcRuntime.FullPath)')"
+           Text="DXC runtime file '%(_DxcRuntime.FullPath)' is missing. Install or select a Windows SDK that contains DXC and DXIL for $(PlatformTarget)." />
+    <Copy SourceFiles="@(_DxcRuntime)" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true">
+      <Output TaskParameter="CopiedFiles" ItemName="FileWrites" />
+    </Copy>
+  </Target>
+</Project>

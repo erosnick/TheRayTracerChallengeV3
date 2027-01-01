@@ -29,3 +29,11 @@ python SceneEditor/Tests/RunLighting.py x64/Release/SceneEditor.exe E:/Temp/RTC-
 ```
 
 比较七条 GPU 路径与 CPU 的阴影、聚光锥和 0／1／2 次弹射。第二次弹射测试用中心像素确认两面镜子后的橙墙可见。省略 `--cpu` 只运行 GPU 路径。
+
+# 网格法线回归
+
+```powershell
+python SceneEditor/Tests/RunMeshNormals.py x64/Release/SceneEditor.exe E:/Temp/RTC-MeshNormals
+```
+
+比较内置、OBJ 和 glTF 立方体的光照与折射。检查部分顶点法线反向、glTF 镜像绕序和关闭反射的折射。`--cpu <exe>` 加入 CPU 光追，`--paths dxr opengl-compute` 指定 GPU 路径。

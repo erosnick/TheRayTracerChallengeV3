@@ -1,4 +1,5 @@
 #include "Model.h"
+#include "Normals.h"
 
 #ifdef _MSC_VER
 #pragma warning(push)
@@ -96,16 +97,17 @@ namespace model
                     }
                 }
 
-                const auto face = glm::cross(p[1] - p[0], p[2] - p[0]);
-                if (glm::dot(face, face) == 0.0f)
+                const auto face = detail::UnitNormal(glm::cross(p[1] - p[0], p[2] - p[0]));
+                if (face == glm::vec3(0.0f))
                 {
                     continue;
                 }
+
                 for (int j = 0; j < 3; ++j)
                 {
                     part->indices.push_back(static_cast<std::uint32_t>(part->positions.size()));
                     part->positions.push_back(p[j]);
-                    part->normals.push_back(glm::normalize(normals && glm::dot(n[j], n[j]) > 0.0f ? n[j] : face));
+                    part->normals.push_back(normals ? detail::AlignNormal(n[j], face) : face);
                 }
             }
             if (!part->indices.empty())

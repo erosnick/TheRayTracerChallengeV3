@@ -3,8 +3,7 @@
 #include "../../ThirdParty/fast_obj/fast_obj.h"
 
 #include "ObjLoader.h"
-
-#include <cmath>
+#include "../../ModelImport/Normals.h"
 
 namespace scene_editor
 {
@@ -67,16 +66,16 @@ namespace scene_editor
                 const glm::vec3 a = Position(*source, first.p);
                 const glm::vec3 b = Position(*source, second.p);
                 const glm::vec3 c = Position(*source, third.p);
-                glm::vec3 faceNormal = glm::normalize(glm::cross(b - a, c - a));
-                if (!std::isfinite(faceNormal.x))
+                const auto faceNormal = model::detail::UnitNormal(glm::cross(b - a, c - a));
+                if (faceNormal == glm::vec3(0.0f))
                 {
-                    faceNormal = {0.0f, 1.0f, 0.0f};
+                    continue;
                 }
 
                 const auto addVertex = [&](const fastObjIndex& index)
                 {
                     const auto normal = index.n != 0 && source->normal_count > index.n
-                        ? Normal(*source, index.n) : faceNormal;
+                        ? model::detail::AlignNormal(Normal(*source, index.n), faceNormal) : faceNormal;
                     mesh.vertices.push_back({Position(*source, index.p), normal});
                     mesh.indices.push_back(static_cast<std::uint32_t>(mesh.vertices.size() - 1));
                 };

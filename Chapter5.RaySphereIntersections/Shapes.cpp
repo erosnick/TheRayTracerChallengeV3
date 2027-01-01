@@ -276,7 +276,11 @@ Intersections Triangle::localIntersect(const Ray& ray) const
         return {};
     }
 
-    return {{inverse * dot(edge2, originCross), *this}};
+    Intersection hit(inverse * dot(edge2, originCross), *this, u, v);
+    hit.medium_ = medium_.get();
+    // 正行列式表示射线与绕序定义的外法线反向，即进入网格。
+    hit.entering_ = determinant > 0.0;
+    return {hit};
 }
 
 Tuple TestShape::localNormalAt(const Tuple& localPoint) const

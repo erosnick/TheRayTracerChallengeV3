@@ -707,14 +707,16 @@ LoadedScene loadScene(const std::filesystem::path& path, bool withIbl)
                     return result;
                 }
                 const auto& source = mesh->materials[mesh->face_materials[face]];
-                result.setColor(Color(source.Kd[0], source.Kd[1], source.Kd[2]));
-                result.setAmbient((source.Ka[0] + source.Ka[1] + source.Ka[2]) / 3.0);
-                result.setSpecular((source.Ks[0] + source.Ks[1] + source.Ks[2]) / 3.0);
-                result.setShininess(source.Ns);
-                result.setTransparency(1.0 - source.d);
-                result.setRefractiveIndex(source.Ni > 0.0 ? source.Ni : 1.0);
+                // YAML 中的显式材质值优先于 MTL，与编辑器一致。
+                result.setColor(data.color.value_or(Color(source.Kd[0], source.Kd[1], source.Kd[2])));
+                result.setAmbient(data.ambient.value_or((source.Ka[0] + source.Ka[1] + source.Ka[2]) / 3.0));
+                result.setSpecular(data.specular.value_or((source.Ks[0] + source.Ks[1] + source.Ks[2]) / 3.0));
+                result.setShininess(data.shininess.value_or(source.Ns));
+                result.setTransparency(data.transparency.value_or(1.0 - source.d));
+                result.setRefractiveIndex(data.refractiveIndex.value_or(source.Ni > 0.0 ? source.Ni : 1.0));
                 return result;
             };
+            const auto medium = std::make_shared<const MeshMedium>();
             for (unsigned int face = 0, offset = 0; face < mesh->face_count; ++face)
             {
                 const unsigned int count = mesh->face_vertices[face];
@@ -730,7 +732,7 @@ LoadedScene loadScene(const std::filesystem::path& path, bool withIbl)
                     {
                         const auto second = mesh->indices[offset + corner];
                         const auto third = mesh->indices[offset + corner + 1];
-                        Triangle triangle(makePoint(first.p), makePoint(second.p), makePoint(third.p));
+                        Triangle triangle(makePoint(first.p), makePoint(second.p), makePoint(third.p), medium);
                         triangle.setMaterial(materialForFace(face));
                         triangle.setTransform(data.transform);
                         scene.world.addObject(std::move(triangle));
@@ -750,6 +752,8 @@ LoadedScene loadScene(const std::filesystem::path& path, bool withIbl)
                 throw std::runtime_error("Invalid model part");
             }
 
+            // 同一导入物体的材质分组可以构成同一个闭合体。
+            const auto medium = std::make_shared<const MeshMedium>();
             // YAML 只覆盖显式给出的材质参数。
             for (std::size_t i = 0; i < parts.size(); ++i)
             {
@@ -777,7 +781,7 @@ LoadedScene loadScene(const std::filesystem::path& path, bool withIbl)
                 };
                 for (std::size_t j = 0; j + 2 < part.indices.size(); j += 3)
                 {
-                    Triangle triangle(vertex(j), vertex(j + 1), vertex(j + 2));
+                    Triangle triangle(vertex(j), vertex(j + 1), vertex(j + 2), medium);
                     triangle.setMaterial(surface);
                     triangle.setTransform(data.transform);
                     scene.world.addObject(std::move(triangle));

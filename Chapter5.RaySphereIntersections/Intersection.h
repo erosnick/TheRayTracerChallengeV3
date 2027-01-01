@@ -12,6 +12,8 @@ namespace raytracer
 {
 class Ray;
 class Shape;
+class Triangle;
+class MeshMedium;
 
 namespace detail
 {
@@ -21,6 +23,9 @@ inline constexpr double airIndex = 1.0;
 // Intersections borrow their shapes, which must outlive them.
 class Intersection
 {
+    friend class HitComputations;
+    friend class Triangle;
+
 public:
     Intersection(double t, std::reference_wrapper<const Shape> object, double u = 0.0, double v = 0.0)
         : t_(t), object_(object), u_(u), v_(v)
@@ -42,6 +47,8 @@ private:
     std::reference_wrapper<const Shape> object_;
     double u_;
     double v_;
+    const MeshMedium* medium_ = nullptr;
+    bool entering_ = false;
 };
 
 using Intersections = std::vector<Intersection>;

@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <stdexcept>
 
 namespace raytracer
@@ -19,9 +20,15 @@ const Intersection& intersectionAt(std::span<const Intersection> intersections, 
     return intersections[index];
 }
 
-double mediumIndex(const std::vector<const Shape*>& media)
+double mediumIndex(const std::vector<const Intersection*>& media)
 {
-    return media.empty() ? detail::airIndex : media.back()->material().refractiveIndex();
+    return media.empty() ? detail::airIndex : media.back()->object().material().refractiveIndex();
+}
+
+bool sameDistance(double a, double b)
+{
+    constexpr double tolerance = 16.0 * std::numeric_limits<double>::epsilon();
+    return std::abs(a - b) <= tolerance * std::max({1.0, std::abs(a), std::abs(b)});
 }
 }
 
@@ -53,9 +60,22 @@ HitComputations::HitComputations(const Intersection& intersection, const Ray& ra
 HitComputations::HitComputations(std::span<const Intersection> intersections, std::size_t index, const Ray& ray)
     : HitComputations(intersectionAt(intersections, index), ray)
 {
-    std::vector<const Shape*> media;
+    const auto& target = intersections[index];
+    if (target.medium_)
+    {
+        // 共边三角形可同时命中，使用本次穿越的第一个命中计算折射率。
+        for (std::size_t i = index; i > 0 && sameDistance(intersections[i - 1].t(), target.t()); --i)
+        {
+            const auto& previous = intersections[i - 1];
+            if (previous.medium_ == target.medium_ && previous.entering_ == target.entering_)
+            {
+                index = i - 1;
+            }
+        }
+    }
 
-    // A shape enters or leaves the active media at each boundary.
+    std::vector<const Intersection*> media;
+    // 基本形体按奇偶切换，网格由几何面方向确定进入或离开。
     for (std::size_t i = 0; i <= index; ++i)
     {
         if (i == index)
@@ -63,14 +83,18 @@ HitComputations::HitComputations(std::span<const Intersection> intersections, st
             n1_ = mediumIndex(media);
         }
 
-        const Shape* object = &intersections[i].object();
-        const auto active = std::find(media.begin(), media.end(), object);
-
-        if (active == media.end())
+        const auto& boundary = intersections[i];
+        const auto active = std::find_if(media.begin(), media.end(), [&](const Intersection* entry)
         {
-            media.push_back(object);
+            return boundary.medium_ ? entry->medium_ == boundary.medium_
+                                    : &entry->object() == &boundary.object();
+        });
+        const bool entering = boundary.medium_ ? boundary.entering_ : active == media.end();
+        if (entering && active == media.end())
+        {
+            media.push_back(&boundary);
         }
-        else
+        else if (!entering && active != media.end())
         {
             media.erase(active);
         }

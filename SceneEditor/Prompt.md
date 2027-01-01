@@ -1973,3 +1973,28 @@ Release 全解决方案复建通过。四 GPU 与 CPU 出图已目视复核，�
 **边界**　已确认高 DPI 下可见 Console 初始日志和弹射滑块。因桌面操作服务不可用，未复测控件拖动和操作日志的完整交互。当前保留单光源、同步首次加载及 Raster 透明投影限制。
 
 **Runtime 复核**　同一聚光场景已通过独立程序的七条路径离屏输出，产物位于本轮临时目录的 `lighting-runtime`。
+
+### 88 · 2027-01-01 · DXC 运行库部署
+
+> 检查DX12为什么初始化失败，是否使用了当前显卡1060Ti不支持的接口版本或特性
+> 按建议修复
+
+**分析**　GTX 1060 6GB 支持 FL 12_1、SM 6.5 和 DXR Tier 1.0。exe 缺少配套 DLL 时会从 PATH 加载 Vulkan SDK 的 DXC，导致 DX12 管线创建失败。
+
+**实现**　SceneEditor 和 SceneRuntime 共用 `DxcRuntime.targets`。构建从所选 Windows SDK 的目标架构目录复制 `dxcompiler.dll` 和 `dxil.dll` 到 exe 旁。缺少任一文件会报告路径及安装建议。渲染要求保持不变。
+
+**验证**　两个项目的 Release x64 构建通过，DLL 哈希与 SDK 一致。保留 Vulkan SDK 在 PATH 中，两个程序均通过 DX12 Raster 和 DXR 离屏测试，同路径的 PPM 逐字节一致。Win32 复制目标选用 x86，缺文件时正确报错。原有 `x64/Release` 已补齐 DLL，exe 未替换，两条路径复测通过。
+
+**产物**　离屏对比见 `E:/Temp/SceneEditor-DxcDeploy-20270101-105925/dx12-verification.png`。未做 Win32 全量构建或 GUI 交互测试。
+
+### 89 · 2027-01-01 · 网格法线与折射
+
+> 处理一下上面说到obj/gltf的法线问题
+
+**分析**　示例 OBJ 的三角形绕序朝内。导入时，反向顶点法线会影响光栅着色；CPU 光追还把同一闭合网格的不同三角形当成独立介质。
+
+**实现**　修正示例 OBJ 绕序。OBJ 和 glTF 导入时将顶点法线归一化并对齐几何面的半球，缺失或无效时用面法线。保留 glTF 镜像绕序修正。CPU 同一导入物体共享介质标识，并以几何面方向判断进入和离开；显式 OBJ YAML 材质值优先于 MTL。
+
+**验证**　Release x64 构建 SceneEditor、SceneRuntime、Chapter7 和 Chapter11。Chapter5 RunTest 通过 58 例、133 断言。七条 GPU 路径和 Chapter11 的立方体离屏对照均通过。OpenGL Raster 部分法线反向时，OBJ 和 glTF 的差异像素分别从 5,340 和 5,479 降为 0。光追覆盖 `Reflective = 0`，并验证折射率变化影响输出。Runtime 的 DXR 三图逐字节一致。对照图位于 `E:/Temp/SceneEditor-MeshNormals-20270101-113043/mesh-normals-acceptance.png`。
+
+**范围**　导入器不自动修复任意网格的错误绕序。折射对照采用闭合网格，独立保存的 glTF 部件分别计算介质。现有全反射和弹射策略未改动。旧版 `x64/Release/SceneEditor.exe` 正在运行，保留原文件。
